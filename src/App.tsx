@@ -236,7 +236,7 @@ function ProductDetail({ product, relatedProducts, relatedTitle, selectedSize, s
               </div>
             </div>
           )}
-          {product.isGiftCard ? <p className="product-detail__gift-note">Sin vencimiento. El código llega por correo apenas se confirma el pago y se canjea en el checkout, por partes si quieres.</p> : <dl className="product-detail__specs"><div><dt>Composición</dt><dd>{product.composition}</dd></div><div><dt>Tallas disponibles</dt><dd>XS–3XL</dd></div><div><dt>Estampado</dt><dd>Frente y espalda</dd></div></dl>}
+          {product.isGiftCard ? <p className="product-detail__gift-note"><strong>Sin vencimiento.</strong> El saldo se conserva hasta agotarse y puede usarse por partes desde el checkout o desde tu cuenta.</p> : <dl className="product-detail__specs"><div><dt>Composición</dt><dd>{product.composition}</dd></div><div><dt>Tallas disponibles</dt><dd>XS–3XL</dd></div><div><dt>Estampado</dt><dd>Frente y espalda</dd></div></dl>}
           {product.isGiftCard ? (
             <div className="product-detail__size">
               <div className="product-detail__size-heading"><span id="product-size-label">Elige el monto</span></div>
@@ -1479,12 +1479,12 @@ function App() {
         {!isShopPage && <>
         <section className="story-section" id="historia">
           <div className="story-image-wrap">{(showcaseProducts[1] ?? showcaseProducts[0]) && <img src={getProductImage(showcaseProducts[1] ?? showcaseProducts[0], 1)} alt={`Espalda de ${(showcaseProducts[1] ?? showcaseProducts[0]).name}`} width="900" height="1225" loading="lazy" />}<span className="story-image-label">UNFOCUS · A TU RITMO</span></div>
-          <div className="story-copy"><p className="eyebrow">La comodidad también es personal</p><h2>Tu forma de sentir<br />es <em>la medida.</em></h2><p>La textura, las costuras, el ajuste y las etiquetas importan. Por eso describimos cada prenda con claridad: para que puedas decidir cómo se sentirá antes de que llegue a casa. Sin reglas sobre cómo vestirte. Sin prisa.</p><button className="text-link" type="button" onClick={navigateToAbout}>Conoce nuestra mirada <ArrowUpRight size={17} aria-hidden="true" /></button><span className="story-scribble" aria-hidden="true">sé tú, a tu ritmo</span></div>
+          <div className="story-copy"><p className="eyebrow">La comodidad también es personal</p><h2>Tu forma de sentir<br />es <em>la medida.</em></h2><p>La textura, las costuras, el ajuste y las etiquetas importan. Por eso describimos cada prenda con claridad: para que puedas decidir cómo se sentirá antes de que llegue a casa. Sin reglas sobre cómo vestirte. Sin prisa.</p><button className="button story-cta" type="button" onClick={navigateToAbout}>Conoce nuestra mirada <ArrowUpRight size={17} aria-hidden="true" /></button><span className="story-scribble" aria-hidden="true">sé tú, a tu ritmo</span></div>
         </section>
 
         <section className="newsletter-section" id="newsletter">
           <div className="newsletter-mark" aria-hidden="true"><Brain size={48} strokeWidth={1.5} /></div>
-          <div className="newsletter-copy"><p className="eyebrow">Novedades con calma</p><h2>Un correo cuando<br />haya algo <em>nuevo.</em></h2><button className="text-link newsletter-copy__diary" type="button" onClick={navigateToDiary}>Lee el Diario <ArrowUpRight size={16} aria-hidden="true" /></button></div>
+          <div className="newsletter-copy"><p className="eyebrow">Novedades con calma</p><h2>Un correo cuando<br />haya algo <em>nuevo.</em></h2><button className="button newsletter-cta" type="button" onClick={navigateToDiary}>Lee el Diario <ArrowUpRight size={16} aria-hidden="true" /></button></div>
           <NewsletterForm onSubmit={handleNewsletter} />
         </section>
         </>}
@@ -1494,10 +1494,23 @@ function App() {
       </main>
 
       <footer className="site-footer">
-        <a className="brand brand--footer" href="/" onClick={(event) => { event.preventDefault(); navigateToStore() }} aria-label="UnFocus, inicio"><span className="brand__logo-wrap"><img className="brand__logo" src={unfocusLogo} alt="UnFocus" width="4724" height="1157" /><span className="brand__glint" style={{ maskImage: `url("${unfocusLogo}")`, WebkitMaskImage: `url("${unfocusLogo}")` }} aria-hidden="true" /></span></a><span>Busca claridad. Abraza tu esencia.</span>
-        <div className="footer-links"><a href="/?tienda=1" onClick={(event) => { event.preventDefault(); navigateToShop() }}>Tienda</a><a href="/about" onClick={(event) => { event.preventDefault(); navigateToAbout() }}>Nuestra mirada</a><a href="/?diario=1" onClick={(event) => { event.preventDefault(); navigateToDiary() }}>Diario</a><a href="/contact" onClick={(event) => { event.preventDefault(); navigateToContact() }}>Contacto</a></div>
-        <nav className="footer-legal" aria-label="Información legal">{legalPageKeys.map((key) => <a key={key} href={key === 'terminos' ? '/terms' : key === 'privacidad' ? '/privacy' : `?legal=${key}`} onClick={(event) => { event.preventDefault(); navigateToLegal(key) }}>{legalPageTitles[key]}</a>)}</nav>
-        {storeConfig?.store.legalName && <p className="footer-store">{storeConfig.store.legalName}{storeConfig.store.taxId ? ` · CUIT ${storeConfig.store.taxId}` : '}{storeConfig.store.address ? ` · ${storeConfig.store.address}` : '}</p>}<span className="footer-copyright">© 2026 UnFocus</span>
+        <div className="footer-brand">
+          <a className="brand brand--footer" href="/" onClick={(event) => { event.preventDefault(); navigateToStore() }} aria-label="UnFocus, inicio"><span className="brand__logo-wrap"><img className="brand__logo" src={unfocusLogo} alt="UnFocus" width="4724" height="1157" /><span className="brand__glint" style={{ maskImage: `url("${unfocusLogo}")`, WebkitMaskImage: `url("${unfocusLogo}")` }} aria-hidden="true" /></span></a>
+          <p>Busca claridad. <br />Abraza tu esencia.</p>
+        </div>
+        <div className="footer-group">
+          <h2>Explora</h2>
+          <nav className="footer-links" aria-label="Navegación del pie"><a href="/?tienda=1" onClick={(event) => { event.preventDefault(); navigateToShop() }}>Tienda</a><a href="/about" onClick={(event) => { event.preventDefault(); navigateToAbout() }}>Nuestra mirada</a><a href="/?diario=1" onClick={(event) => { event.preventDefault(); navigateToDiary() }}>Diario</a><a href="/contact" onClick={(event) => { event.preventDefault(); navigateToContact() }}>Contacto</a></nav>
+        </div>
+        <div className="footer-group footer-group--legal">
+          <h2>Ayuda y legales</h2>
+          <nav className="footer-legal" aria-label="Información legal">{legalPageKeys.map((key) => <a key={key} href={key === 'terminos' ? '/terms' : key === 'privacidad' ? '/privacy' : `?legal=${key}`} onClick={(event) => { event.preventDefault(); navigateToLegal(key) }}>{legalPageTitles[key]}</a>)}</nav>
+        </div>
+        <div className="footer-group footer-business">
+          <h2>Datos del comercio</h2>
+          {storeConfig?.store.legalName && <p>{storeConfig.store.legalName}{storeConfig.store.taxId ? <><br />CUIT {storeConfig.store.taxId}</> : null}{storeConfig.store.address ? <><br />{storeConfig.store.address}</> : null}</p>}
+        </div>
+        <div className="footer-bottom"><span>© 2026 UnFocus</span>{storeConfig?.store.email && <a href={`mailto:${storeConfig.store.email}`}>{storeConfig.store.email}</a>}</div>
       </footer>
 
       {notice && <div className="toast" role="status">{notice}</div>}

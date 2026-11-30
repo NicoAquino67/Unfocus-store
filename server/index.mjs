@@ -450,12 +450,18 @@ await backfillSeedImages()
 
 // La tarjeta de regalo es un producto especial: su "talle" es el monto en ARS y no tiene stock.
 const ensureGiftCardProduct = async () => {
-  if ((await database.prepare('SELECT id FROM products WHERE is_gift_card = 1').get())) return
+  const description = 'Elegí un monto y regalá libertad de elegir. El código digital permite pagar una o varias compras de UnFocus.'
+  const designDescription = 'Se envía por correo apenas se confirma el pago y también puede guardarse en la cuenta.'
+  const existing = (await database.prepare('SELECT id FROM products WHERE is_gift_card = 1').get())
+  if (existing) {
+    await database.prepare('UPDATE products SET description = ?, design_description = ? WHERE id = ?').run(description, designDescription, existing.id)
+    return
+  }
   const images = ['/gifts/tarjeta-1.svg', '/gifts/tarjeta-2.svg', '/gifts/tarjeta-3.svg']
   await database.prepare(`
     INSERT INTO products (slug, name, category, price_ars, stock, stock_by_size, composition, features_json, description, design_description, front_image, front_alt, back_image, back_alt, badge, extra_images, is_gift_card)
-    VALUES ('tarjeta-de-regalo', 'Tarjeta de regalo', 'Regalos', ?, 0, '{}', 'Saldo digital', '[]', 'Regala libertad de elegir: recibes un código con el saldo que quieras para usar en cualquier compra de UnFocus.', 'Elige un monto entre $30.000 y $1.000.000. El código llega por correo apenas se confirma el pago y no vence.', ?, 'Tarjeta de regalo UnFocus', ?, 'Tarjeta de regalo UnFocus, versión oscura', 'REGALO', ?, 1)
-  `).run(giftCardMinimumArs, images[0], images[1], JSON.stringify([{ src: images[2], alt: 'Tarjeta de regalo UnFocus, versión coral' }]))
+    VALUES ('tarjeta-de-regalo', 'Tarjeta de regalo', 'Regalos', ?, 0, '{}', 'Saldo digital', '[]', ?, ?, ?, 'Tarjeta de regalo UnFocus', ?, 'Tarjeta de regalo UnFocus, versión oscura', 'REGALO', ?, 1)
+  `).run(giftCardMinimumArs, description, designDescription, images[0], images[1], JSON.stringify([{ src: images[2], alt: 'Tarjeta de regalo UnFocus, versión coral' }]))
 }
 await ensureGiftCardProduct()
 await bootstrapAdministrator()
