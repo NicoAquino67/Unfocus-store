@@ -525,6 +525,8 @@ function ProductCard({ product, index, isFavorite, selectedSize, currency, usdAr
 }
 
 const readLegalPage = (): LegalPageKey | null => {
+  if (window.location.pathname === '/terms') return 'terminos'
+  if (window.location.pathname === '/privacy') return 'privacidad'
   const value = new URLSearchParams(window.location.search).get('legal')
   return legalPageKeys.find((key) => key === value) ?? null
 }
@@ -576,8 +578,8 @@ function App() {
   const [authLoading, setAuthLoading] = useState(true)
   const [isAccountPage, setIsAccountPage] = useState(() => new URLSearchParams(window.location.search).get('cuenta') === '1')
   const [isAdminPage, setIsAdminPage] = useState(() => new URLSearchParams(window.location.search).get('admin') === '1')
-  const [isContactPage, setIsContactPage] = useState(() => new URLSearchParams(window.location.search).get('contacto') === '1')
-  const [isAboutPage, setIsAboutPage] = useState(() => new URLSearchParams(window.location.search).get('sobre') === '1')
+  const [isContactPage, setIsContactPage] = useState(() => window.location.pathname === '/contact' || new URLSearchParams(window.location.search).get('contacto') === '1')
+  const [isAboutPage, setIsAboutPage] = useState(() => window.location.pathname === '/about' || new URLSearchParams(window.location.search).get('sobre') === '1')
   const [isDiaryPage, setIsDiaryPage] = useState(() => new URLSearchParams(window.location.search).get('diario') === '1')
   const [isShopPage, setIsShopPage] = useState(() => new URLSearchParams(window.location.search).get('tienda') === '1')
   const [legalPage, setLegalPage] = useState<LegalPageKey | null>(readLegalPage)
@@ -845,8 +847,8 @@ function App() {
       rememberProduct(searchParams.get('producto'))
       setIsAdminPage(searchParams.get('admin') === '1')
       setIsAccountPage(searchParams.get('cuenta') === '1')
-      setIsContactPage(searchParams.get('contacto') === '1')
-      setIsAboutPage(searchParams.get('sobre') === '1')
+      setIsContactPage(window.location.pathname === '/contact' || searchParams.get('contacto') === '1')
+      setIsAboutPage(window.location.pathname === '/about' || searchParams.get('sobre') === '1')
       setIsDiaryPage(searchParams.get('diario') === '1')
       setIsShopPage(searchParams.get('tienda') === '1')
       setLegalPage(readLegalPage())
@@ -945,6 +947,7 @@ function App() {
 
   const navigateToProduct = (product: Product | null) => {
     const nextUrl = new URL(window.location.href)
+    nextUrl.pathname = '/'
     nextUrl.searchParams.delete('admin')
     nextUrl.searchParams.delete('cuenta')
     nextUrl.searchParams.delete('contacto')
@@ -973,6 +976,7 @@ function App() {
       return
     }
     const nextUrl = new URL(window.location.href)
+    nextUrl.pathname = '/'
     nextUrl.searchParams.delete('producto')
     nextUrl.searchParams.delete('cuenta')
     nextUrl.searchParams.delete('contacto')
@@ -995,14 +999,8 @@ function App() {
 
   const navigateToContact = () => {
     const nextUrl = new URL(window.location.href)
-    nextUrl.searchParams.delete('producto')
-    nextUrl.searchParams.delete('admin')
-    nextUrl.searchParams.delete('cuenta')
-    nextUrl.searchParams.set('contacto', '1')
-    nextUrl.searchParams.delete('sobre')
-    nextUrl.searchParams.delete('diario')
-    nextUrl.searchParams.delete('legal')
-    nextUrl.searchParams.delete('tienda')
+    nextUrl.pathname = '/contact'
+    nextUrl.search = ''
     window.history.pushState({}, '', nextUrl)
     setSelectedProductSlug(null)
     setIsAdminPage(false)
@@ -1017,8 +1015,8 @@ function App() {
 
   const navigateToLegal = (page: LegalPageKey) => {
     const nextUrl = new URL(window.location.href)
-    for (const param of ['producto', 'admin', 'cuenta', 'contacto', 'sobre', 'diario', 'tienda']) nextUrl.searchParams.delete(param)
-    nextUrl.searchParams.set('legal', page)
+    nextUrl.pathname = page === 'terminos' ? '/terms' : page === 'privacidad' ? '/privacy' : '/'
+    nextUrl.search = page === 'terminos' || page === 'privacidad' ? '' : `legal=${page}`
     window.history.pushState({}, '', nextUrl)
     setSelectedProductSlug(null)
     setIsAdminPage(false)
@@ -1034,6 +1032,7 @@ function App() {
 
   const navigateToStore = () => {
     const nextUrl = new URL(window.location.href)
+    nextUrl.pathname = '/'
     nextUrl.searchParams.delete('producto')
     nextUrl.searchParams.delete('admin')
     nextUrl.searchParams.delete('cuenta')
@@ -1056,6 +1055,7 @@ function App() {
 
   const navigateToShop = () => {
     const nextUrl = new URL(window.location.href)
+    nextUrl.pathname = '/'
     for (const param of ['producto', 'admin', 'cuenta', 'contacto', 'sobre', 'diario', 'legal']) nextUrl.searchParams.delete(param)
     nextUrl.searchParams.set('tienda', '1')
     window.history.pushState({}, '', nextUrl)
@@ -1077,8 +1077,8 @@ function App() {
 
   const navigateToAbout = () => {
     const nextUrl = new URL(window.location.href)
-    for (const param of ['producto', 'admin', 'cuenta', 'contacto', 'diario', 'legal', 'tienda']) nextUrl.searchParams.delete(param)
-    nextUrl.searchParams.set('sobre', '1')
+    nextUrl.pathname = '/about'
+    nextUrl.search = ''
     window.history.pushState({}, '', nextUrl)
     setSelectedProductSlug(null)
     setIsAdminPage(false)
@@ -1093,6 +1093,7 @@ function App() {
 
   const navigateToDiary = () => {
     const nextUrl = new URL(window.location.href)
+    nextUrl.pathname = '/'
     for (const param of ['producto', 'admin', 'cuenta', 'contacto', 'sobre', 'legal', 'tienda']) nextUrl.searchParams.delete(param)
     nextUrl.searchParams.set('diario', '1')
     window.history.pushState({}, '', nextUrl)
@@ -1109,6 +1110,7 @@ function App() {
 
   const navigateToAccount = (orderId?: number) => {
     const nextUrl = new URL(window.location.href)
+    nextUrl.pathname = '/'
     nextUrl.searchParams.delete('producto')
     nextUrl.searchParams.delete('admin')
     nextUrl.searchParams.delete('contacto')
@@ -1280,7 +1282,7 @@ function App() {
       <header className="site-header">
         <div className="header-inner">
           <a className="brand" href="/" onClick={(event) => { event.preventDefault(); navigateToStore() }} aria-label="UnFocus, inicio"><span className="brand__logo-wrap"><img className="brand__logo" src={unfocusLogo} alt="UnFocus" width="4724" height="1157" /><span className="brand__glint" style={{ maskImage: `url("${unfocusLogo}")`, WebkitMaskImage: `url("${unfocusLogo}")` }} aria-hidden="true" /></span></a>
-          <nav className="main-nav" aria-label="Navegación principal"><a href="/?tienda=1" onClick={(event) => { event.preventDefault(); navigateToShop() }}>Tienda</a><a href="/?sobre=1" onClick={(event) => { event.preventDefault(); navigateToAbout() }}>Nuestra mirada</a><a href="/?diario=1" onClick={(event) => { event.preventDefault(); navigateToDiary() }}>Diario</a><a href="?contacto=1" onClick={(event) => { event.preventDefault(); navigateToContact() }}>Contacto</a></nav>
+          <nav className="main-nav" aria-label="Navegación principal"><a href="/?tienda=1" onClick={(event) => { event.preventDefault(); navigateToShop() }}>Tienda</a><a href="/about" onClick={(event) => { event.preventDefault(); navigateToAbout() }}>Nuestra mirada</a><a href="/?diario=1" onClick={(event) => { event.preventDefault(); navigateToDiary() }}>Diario</a><a href="/contact" onClick={(event) => { event.preventDefault(); navigateToContact() }}>Contacto</a></nav>
           <div className="header-actions">
             <div className={`search-box${isSearchOpen ? ' is-open' : ''}`}>
               <Search className="search-box__icon" size={17} strokeWidth={1.8} aria-hidden="true" />
@@ -1493,8 +1495,8 @@ function App() {
 
       <footer className="site-footer">
         <a className="brand brand--footer" href="/" onClick={(event) => { event.preventDefault(); navigateToStore() }} aria-label="UnFocus, inicio"><span className="brand__logo-wrap"><img className="brand__logo" src={unfocusLogo} alt="UnFocus" width="4724" height="1157" /><span className="brand__glint" style={{ maskImage: `url("${unfocusLogo}")`, WebkitMaskImage: `url("${unfocusLogo}")` }} aria-hidden="true" /></span></a><span>Busca claridad. Abraza tu esencia.</span>
-        <div className="footer-links"><a href="/?tienda=1" onClick={(event) => { event.preventDefault(); navigateToShop() }}>Tienda</a><a href="/?sobre=1" onClick={(event) => { event.preventDefault(); navigateToAbout() }}>Nuestra mirada</a><a href="/?diario=1" onClick={(event) => { event.preventDefault(); navigateToDiary() }}>Diario</a><a href="?contacto=1" onClick={(event) => { event.preventDefault(); navigateToContact() }}>Contacto</a></div>
-        <nav className="footer-legal" aria-label="Información legal">{legalPageKeys.map((key) => <a key={key} href={`?legal=${key}`} onClick={(event) => { event.preventDefault(); navigateToLegal(key) }}>{legalPageTitles[key]}</a>)}</nav>
+        <div className="footer-links"><a href="/?tienda=1" onClick={(event) => { event.preventDefault(); navigateToShop() }}>Tienda</a><a href="/about" onClick={(event) => { event.preventDefault(); navigateToAbout() }}>Nuestra mirada</a><a href="/?diario=1" onClick={(event) => { event.preventDefault(); navigateToDiary() }}>Diario</a><a href="/contact" onClick={(event) => { event.preventDefault(); navigateToContact() }}>Contacto</a></div>
+        <nav className="footer-legal" aria-label="Información legal">{legalPageKeys.map((key) => <a key={key} href={key === 'terminos' ? '/terms' : key === 'privacidad' ? '/privacy' : `?legal=${key}`} onClick={(event) => { event.preventDefault(); navigateToLegal(key) }}>{legalPageTitles[key]}</a>)}</nav>
         {storeConfig?.store.legalName && <p className="footer-store">{storeConfig.store.legalName}{storeConfig.store.taxId ? ` · CUIT ${storeConfig.store.taxId}` : '}{storeConfig.store.address ? ` · ${storeConfig.store.address}` : '}</p>}<span className="footer-copyright">© 2026 UnFocus</span>
       </footer>
 

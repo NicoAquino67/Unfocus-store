@@ -2126,11 +2126,12 @@ if (isProduction) {
     const slug = typeof request.query.producto === 'string' ? request.query.producto : ''
     const row = slug ? (await selectProductBySlug.get(slug)) : null
     const product = row ? productFromRow(row) : null
-    const legalPage = typeof request.query.legal === 'string' ? request.query.legal : request.query.contacto === '1' ? 'contact' : null
-    const aboutPage = request.query.sobre === '1'
+    const pathPage = ({ '/about': 'about', '/contact': 'contact', '/terms': 'terminos', '/privacy': 'privacidad' })[request.path] ?? null
+    const legalPage = typeof request.query.legal === 'string' ? request.query.legal : request.query.contacto === '1' ? 'contact' : ['contact', 'terminos', 'privacidad'].includes(pathPage) ? pathPage : null
+    const aboutPage = request.path === '/about' || request.query.sobre === '1'
     const diaryPage = request.query.diario === '1'
     const shopPage = request.query.tienda === '1'
-    const isInvalidPage = request.path !== '/'
+    const isInvalidPage = (request.path !== '/' && !pathPage)
       || (request.query.producto !== undefined && (!slug || !product))
       || (request.query.legal !== undefined && (!legalPage || !legalPageSlugs.includes(legalPage)))
       || (request.query.contacto !== undefined && request.query.contacto !== '1')
@@ -2166,7 +2167,7 @@ if (isProduction) {
     if (product) {
       pageHtml = injectProductMeta(pageHtml, seoBaseUrl, product)
     } else if (aboutPage) {
-      const canonical = `${seoBaseUrl}/?sobre=1`
+      const canonical = `${seoBaseUrl}/about`
       pageHtml = injectSiteMeta(pageHtml, seoBaseUrl, {
         title: 'Nuestra mirada | UnFocus Mall',
         description: 'Conoce la propuesta de UnFocus Mall: ropa cómoda pensada desde la experiencia neurodivergente e información sensorial clara.',
@@ -2222,7 +2223,7 @@ if (isProduction) {
       })
     } else if (legalPage === 'contact' || legalPage) {
       const title = legalPage === 'contact' ? 'Contacto | UnFocus' : `${legalPageTitles[legalPage]} | UnFocus`
-      const canonical = legalPage === 'contact' ? `${seoBaseUrl}/?contacto=1` : `${seoBaseUrl}/?legal=${encodeURIComponent(legalPage)}`
+      const canonical = legalPage === 'contact' ? `${seoBaseUrl}/contact` : legalPage === 'terminos' ? `${seoBaseUrl}/terms` : legalPage === 'privacidad' ? `${seoBaseUrl}/privacy` : `${seoBaseUrl}/?legal=${encodeURIComponent(legalPage)}`
       pageHtml = injectSiteMeta(pageHtml, seoBaseUrl, {
         title,
         description: legalPage === 'contact' ? 'Contacta con UnFocus Mall para consultas sobre productos y pedidos.' : `${legalPageTitles[legalPage]} de UnFocus Mall.`,

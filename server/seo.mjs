@@ -18,7 +18,15 @@ const legalTitles = {
   baja: 'Botón de baja',
   faq: 'Preguntas y respuestas',
 }
-const contentPageUrl = (baseUrl, page) => `${baseUrl}/?${page === 'contact' ? 'contacto=1' : page === 'about' ? 'sobre=1' : page === 'diary' ? 'diario=1' : page === 'shop' ? 'tienda=1' : `legal=${encodeURIComponent(page)}`}`
+const friendlyPagePaths = {
+  contact: '/contact',
+  about: '/about',
+  diary: '/?diario=1',
+  shop: '/?tienda=1',
+  terminos: '/terms',
+  privacidad: '/privacy',
+}
+const contentPageUrl = (baseUrl, page) => `${baseUrl}${friendlyPagePaths[page] ?? `/?legal=${encodeURIComponent(page)}`}`
 const getLegalSections = (page, contact) => {
   const seller = contact.legalName || 'UnFocus'
   const sellerDetails = [contact.taxId && `CUIT ${contact.taxId}`, contact.address].filter(Boolean).join(' · ')
@@ -73,6 +81,8 @@ const getLegalSections = (page, contact) => {
 }
 
 export const buildHomepageJsonLd = (baseUrl, { products = [], store = {}, sameAs = [] } = {}) => {
+  const telephone = String(store.phone ?? '').trim()
+  const email = String(store.email ?? '').trim()
   const organization = {
     '@type': 'Organization',
     '@id': `${baseUrl}/#organization`,
@@ -80,14 +90,15 @@ export const buildHomepageJsonLd = (baseUrl, { products = [], store = {}, sameAs
     url: `${baseUrl}/`,
     logo: { '@type': 'ImageObject', url: `${baseUrl}/favicon.svg` },
     description: 'Tienda online de ropa cómoda, pensada desde la experiencia neurodivergente, con información sensorial clara.',
-    ...(store.phone ? { telephone: store.phone } : {}),
+    ...(telephone ? { telephone } : {}),
+    ...(email ? { email } : {}),
     ...(sameAs.length ? { sameAs } : {}),
-    ...(store.email || store.phone ? {
+    ...(email || telephone ? {
       contactPoint: {
         '@type': 'ContactPoint',
         contactType: 'customer support',
-        ...(store.email ? { email: store.email } : {}),
-        ...(store.phone ? { telephone: store.phone } : {}),
+        ...(email ? { email } : {}),
+        ...(telephone ? { telephone } : {}),
         availableLanguage: ['Spanish'],
       },
     } : {}),
@@ -225,10 +236,10 @@ export const renderAgentContent = ({ products = [], product = null, legalPage = 
     return `<main id="agent-content"><h1>Contacto</h1><p>Comunícate con UnFocus Mall por consultas sobre productos y pedidos.</p>${contact.email ? `<p>Correo electrónico: <a href="mailto:${email}">${escapeHtml(contact.email)}</a></p>` : ''}${contact.phone ? `<p>Teléfono: <a href="tel:${phone}">${escapeHtml(contact.phone)}</a></p>` : ''}<p><a href="/">Inicio</a></p></main>`
   }
   if (aboutPage) {
-    return `<main id="agent-content"><h1>Nuestra mirada</h1><p>No todos sentimos el mundo de la misma manera, y eso está bien. En UnFocus creemos que la ropa debería adaptarse a las personas, no las personas a la ropa.</p><p>Nacimos para dar protagonismo a la comodidad, la identidad y la libertad de expresión. Las texturas, los materiales y el ajuste cambian la experiencia de una prenda; por eso compartimos información clara para que puedas elegir a tu ritmo.</p><p>Celebramos la individualidad y las distintas formas de sentir. UnFocus no se trata de encajar: se trata de sentirte cómodo siendo vos mismo.</p><nav aria-label="Más información"><a href="/?diario=1">Diario</a> · <a href="/?contacto=1">Contacto</a> · <a href="/?legal=terminos">Términos y condiciones</a></nav></main>`
+    return `<main id="agent-content"><h1>Nuestra mirada</h1><p>No todos sentimos el mundo de la misma manera, y eso está bien. En UnFocus creemos que la ropa debería adaptarse a las personas, no las personas a la ropa.</p><p>Nacimos para dar protagonismo a la comodidad, la identidad y la libertad de expresión. Las texturas, los materiales y el ajuste cambian la experiencia de una prenda; por eso compartimos información clara para que puedas elegir a tu ritmo.</p><p>Celebramos la individualidad y las distintas formas de sentir. UnFocus no se trata de encajar: se trata de sentirte cómodo siendo vos mismo.</p><nav aria-label="Más información"><a href="/?diario=1">Diario</a> · <a href="${contentPageUrl('', 'contact')}">Contacto</a> · <a href="${contentPageUrl('', 'terminos')}">Términos y condiciones</a></nav></main>`
   }
   if (diaryPage) {
-    return `<main id="agent-content"><h1>Diario</h1><p>Ideas, historias y formas de sentir. En este espacio compartiremos vlogs, conversaciones y novedades de UnFocus.</p><section><h2>Próximamente</h2><p>Estamos preparando las primeras publicaciones. Suscríbete a la <a href="/?diario=1#newsletter">newsletter</a> para enterarte cuando salga algo nuevo.</p></section><nav aria-label="Más información"><a href="/?sobre=1">Nuestra mirada</a> · <a href="/">Inicio</a></nav></main>`
+    return `<main id="agent-content"><h1>Diario</h1><p>Ideas, historias y formas de sentir. En este espacio compartiremos vlogs, conversaciones y novedades de UnFocus.</p><section><h2>Próximamente</h2><p>Estamos preparando las primeras publicaciones. Suscríbete a la <a href="/?diario=1#newsletter">newsletter</a> para enterarte cuando salga algo nuevo.</p></section><nav aria-label="Más información"><a href="${contentPageUrl('', 'about')}">Nuestra mirada</a> · <a href="/">Inicio</a></nav></main>`
   }
   if (shopPage) {
     const catalog = products.slice(0, 100).map((item) => `<article><h2><a href="${escapeAttribute(productUrl('', item))}">${escapeHtml(item.name)}</a></h2><p>${escapeHtml(productDescription(item))}</p><p>ARS ${Number(item.salePrice ?? item.price).toLocaleString('es-AR')}</p></article>`).join('')
@@ -239,11 +250,11 @@ export const renderAgentContent = ({ products = [], product = null, legalPage = 
       .map(([heading, text]) => `<section><h2>${escapeHtml(heading)}</h2><p>${escapeHtml(text)}</p></section>`).join('')
     const contactLink = contact.email
       ? `<p>Consultas: <a href="mailto:${escapeAttribute(contact.email)}">${escapeHtml(contact.email)}</a></p>`
-      : '<p>Consultas: <a href="/?contacto=1">formulario de contacto</a></p>'
+      : '<p>Consultas: <a href="/contact">formulario de contacto</a></p>'
     return `<main id="agent-content"><h1>${escapeHtml(legalTitles[legalPage])}</h1>${sections}${contactLink}<nav aria-label="Páginas legales">${Object.entries(legalTitles).map(([slug, title]) => `<a href="/?legal=${encodeURIComponent(slug)}">${escapeHtml(title)}</a>`).join(' · ')}</nav></main>`
   }
   const items = products.slice(0, 30).map((item) => `<article><h2><a href="${escapeAttribute(productUrl('', item))}">${escapeHtml(item.name)}</a></h2><p>${escapeHtml(productDescription(item))}</p><p>ARS ${Number(item.salePrice ?? item.price).toLocaleString('es-AR')}</p></article>`).join('')
-  return `<main id="agent-content"><section><h1>Ropa cómoda pensada desde la experiencia neurodivergente</h1><p>UnFocus Mall ofrece prendas cómodas con información sensorial clara para elegir a tu ritmo.</p><p><a href="${contentPageUrl('', 'shop')}">Ver la tienda</a> · <a href="${contentPageUrl('', 'about')}">Nuestra mirada</a> · <a href="${contentPageUrl('', 'diary')}">Diario</a> · <a href="/?contacto=1">Contacto</a> · <a href="/?legal=terminos">Términos y condiciones</a></p></section><section id="coleccion"><h2>Productos</h2>${items || '<p>El catálogo se está actualizando. Vuelve pronto para ver los productos.</p>'}</section><section id="historia"><h2>Nuestra mirada</h2><p>Cada cuerpo siente distinto. Describimos cada prenda con claridad para que puedas elegir cómo se sentirá antes de que llegue a casa. Sin reglas sobre cómo vestirte. Sin prisa.</p><a href="${contentPageUrl('', 'about')}">Conoce nuestra historia</a></section><section><h2>Contacto</h2>${contact.email ? `<p>Correo electrónico: <a href="mailto:${escapeAttribute(contact.email)}">${escapeHtml(contact.email)}</a></p>` : ''}${contact.phone ? `<p>Teléfono: <a href="tel:${escapeAttribute(contact.phone)}">${escapeHtml(contact.phone)}</a></p>` : ''}<a href="/?contacto=1">Escríbenos</a></section><nav aria-label="Información legal">${Object.entries(legalTitles).map(([slug, title]) => `<a href="/?legal=${encodeURIComponent(slug)}">${escapeHtml(title)}</a>`).join(' · ')}</nav></main>`
+  return `<main id="agent-content"><section><h1>Ropa cómoda pensada desde la experiencia neurodivergente</h1><p>UnFocus Mall ofrece prendas cómodas con información sensorial clara para elegir a tu ritmo.</p><p><a href="${contentPageUrl('', 'shop')}">Ver la tienda</a> · <a href="${contentPageUrl('', 'about')}">Nuestra mirada</a> · <a href="${contentPageUrl('', 'diary')}">Diario</a> · <a href="${contentPageUrl('', 'contact')}">Contacto</a> · <a href="${contentPageUrl('', 'terminos')}">Términos y condiciones</a></p></section><section id="coleccion"><h2>Productos</h2>${items || '<p>El catálogo se está actualizando. Vuelve pronto para ver los productos.</p>'}</section><section id="historia"><h2>Nuestra mirada</h2><p>Cada cuerpo siente distinto. Describimos cada prenda con claridad para que puedas elegir cómo se sentirá antes de que llegue a casa. Sin reglas sobre cómo vestirte. Sin prisa.</p><a href="${contentPageUrl('', 'about')}">Conoce nuestra historia</a></section><section><h2>Contacto</h2>${contact.email ? `<p>Correo electrónico: <a href="mailto:${escapeAttribute(contact.email)}">${escapeHtml(contact.email)}</a></p>` : ''}${contact.phone ? `<p>Teléfono: <a href="tel:${escapeAttribute(contact.phone)}">${escapeHtml(contact.phone)}</a></p>` : ''}<a href="${contentPageUrl('', 'contact')}">Escríbenos</a></section><nav aria-label="Información legal">${Object.entries(legalTitles).map(([slug, title]) => `<a href="${contentPageUrl('', slug)}">${escapeHtml(title)}</a>`).join(' · ')}</nav></main>`
 }
 
 export const injectAgentContent = (html, content) => html.replace('<!--SSR_CONTENT-->', () => content)
@@ -266,6 +277,9 @@ export const injectSiteMeta = (html, baseUrl, { title = 'UnFocus Mall | Ropa có
 
 export const buildMcpServerCard = (baseUrl) => ({
   $schema: 'https://modelcontextprotocol.io/schemas/server-card/draft.json',
+  name: 'unfocus-store',
+  version: '1.0.0',
+  url: `${baseUrl}/mcp`,
   serverInfo: {
     name: 'unfocus-store',
     version: '1.0.0',
@@ -278,6 +292,10 @@ export const buildMcpServerCard = (baseUrl) => ({
     type: 'streamable-http',
     url: `${baseUrl}/mcp`,
   },
+  endpoints: [{
+    url: `${baseUrl}/mcp`,
+    transport: 'streamable-http',
+  }],
   capabilities: {
     tools: { listChanged: false },
   },
@@ -305,8 +323,8 @@ export const buildSitemapXml = (baseUrl, products, legalPages = []) => {
     { loc: contentPageUrl(baseUrl, 'about') },
     { loc: contentPageUrl(baseUrl, 'diary') },
     { loc: contentPageUrl(baseUrl, 'shop') },
-    { loc: `${baseUrl}/?contacto=1` },
-    ...legalPages.map((page) => ({ loc: `${baseUrl}/?legal=${encodeURIComponent(page)}` })),
+    { loc: contentPageUrl(baseUrl, 'contact') },
+    ...legalPages.map((page) => ({ loc: contentPageUrl(baseUrl, page) })),
     ...products.map((product) => ({ loc: productUrl(baseUrl, product), lastmod: product.createdAt ? String(product.createdAt).slice(0, 10) : undefined })),
   ]
   const entries = urls.map((url) => `  <url><loc>${escapeXml(url.loc)}</loc>${url.lastmod && /^\d{4}-\d{2}-\d{2}$/.test(url.lastmod) ? `<lastmod>${url.lastmod}</lastmod>` : ''}</url>`)

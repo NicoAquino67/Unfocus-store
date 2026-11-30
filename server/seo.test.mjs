@@ -15,10 +15,10 @@ test('robots bloquea la API y declara el sitemap', () => {
 test('sitemap lista productos y legales con URLs escapadas', () => {
   const xml = buildSitemapXml(base, [product], ['terminos'])
   assert.match(xml, /<loc>https:\/\/unfocus\.shop\/\?producto=no-molestar<\/loc><lastmod>2026-01-05<\/lastmod>/)
-  assert.match(xml, /<loc>https:\/\/unfocus\.shop\/\?sobre=1<\/loc>/)
+  assert.match(xml, /<loc>https:\/\/unfocus\.shop\/about<\/loc>/)
   assert.match(xml, /<loc>https:\/\/unfocus\.shop\/\?diario=1<\/loc>/)
   assert.match(xml, /<loc>https:\/\/unfocus\.shop\/\?tienda=1<\/loc>/)
-  assert.match(xml, /\?legal=terminos/)
+  assert.match(xml, /\/terms/)
 })
 
 test('injectProductMeta reemplaza título y descripción y añade JSON-LD sin romper el HTML', () => {
@@ -55,15 +55,15 @@ test('homepage schema describes the organization, website, product list, and ver
 test('agent resources use llms.txt and markdown formats with linked key pages', () => {
   const llms = buildLlmsTxt(base, [product])
   assert.match(llms, /^# UnFocus Mall\n\n> /)
-  assert.match(llms, /\[Contacto\]\(https:\/\/unfocus\.shop\/\?contacto=1\)/)
-  assert.match(llms, /\[Nuestra mirada\]\(https:\/\/unfocus\.shop\/\?sobre=1\)/)
-  assert.match(llms, /\[Términos y condiciones\]\(https:\/\/unfocus\.shop\/\?legal=terminos\)/)
+  assert.match(llms, /\[Contacto\]\(https:\/\/unfocus\.shop\/contact\)/)
+  assert.match(llms, /\[Nuestra mirada\]\(https:\/\/unfocus\.shop\/about\)/)
+  assert.match(llms, /\[Términos y condiciones\]\(https:\/\/unfocus\.shop\/terms\)/)
   assert.match(llms, /\[Diario\]\(https:\/\/unfocus\.shop\/\?diario=1\)/)
   assert.match(llms, /\[Tienda\]\(https:\/\/unfocus\.shop\/\?tienda=1\)/)
   assert.match(llms, /\[Camiseta "No Molestar"\]/)
   const markdown = buildMarkdownPage(base, { products: [product] })
   assert.match(markdown, /^# UnFocus Mall/)
-  assert.match(markdown, /\[Nuestra mirada\]\(https:\/\/unfocus\.shop\/\?sobre=1\)/)
+  assert.match(markdown, /\[Nuestra mirada\]\(https:\/\/unfocus\.shop\/about\)/)
   assert.match(markdown, /\[Diario\]\(https:\/\/unfocus\.shop\/\?diario=1\)/)
 })
 
@@ -74,11 +74,11 @@ test('agent HTML contains one page heading, navigable product links, and machine
   assert.match(home, /href="mailto:hola@example\.com"/)
   assert.match(home, /href="tel:\+541100000000"/)
   assert.match(home, /href="\/\?tienda=1">Ver la tienda<\/a>/)
-  assert.match(home, /href="\/\?sobre=1">Nuestra mirada<\/a>/)
+  assert.match(home, /href="\/about">Nuestra mirada<\/a>/)
   const about = renderAgentContent({ aboutPage: true })
   assert.equal((about.match(/<h1\b/g) ?? []).length, 1)
-  assert.match(about, /href="\/\?contacto=1">Contacto<\/a>/)
-  assert.match(about, /href="\/\?legal=terminos">Términos y condiciones<\/a>/)
+  assert.match(about, /href="\/contact">Contacto<\/a>/)
+  assert.match(about, /href="\/terms">Términos y condiciones<\/a>/)
   assert.match(buildMarkdownPage(base, { aboutPage: true }), /^# Nuestra mirada/)
   const diary = renderAgentContent({ diaryPage: true })
   assert.equal((diary.match(/<h1\b/g) ?? []).length, 1)
@@ -102,11 +102,11 @@ test('agent HTML contains one page heading, navigable product links, and machine
 test('site metadata replaces canonical and escapes JSON-LD safely', () => {
   const html = '<html><head><title>Old</title><meta name="description" content="Old" /><link rel="canonical" href="https://old.example/" /></head></html>'
   const result = injectSiteMeta(html, base, {
-    canonical: `${base}/?contacto=1`,
+    canonical: `${base}/contact`,
     jsonLd: { '@context': 'https://schema.org', name: '</script><script>alert(1)</script>' },
   })
   assert.equal((result.match(/rel="canonical"/g) ?? []).length, 1)
-  assert.match(result, /<link rel="canonical" href="https:\/\/unfocus\.shop\/\?contacto=1"/)
+  assert.match(result, /<link rel="canonical" href="https:\/\/unfocus\.shop\/contact"/)
   assert.match(result, /\\u003c\/script>/)
   assert.doesNotMatch(injectSiteMeta(html, base, { canonical: '' }), /rel="canonical"/)
 })
@@ -116,7 +116,11 @@ test('MCP server card advertises its read-only Streamable HTTP catalog tool', ()
   assert.equal(card.transport.type, 'streamable-http')
   assert.equal(card.transport.url, `${base}/mcp`)
   assert.equal(card.endpoint, `${base}/mcp`)
+  assert.equal(card.name, 'unfocus-store')
+  assert.equal(card.version, '1.0.0')
+  assert.equal(card.url, `${base}/mcp`)
+  assert.equal(card.endpoints[0].url, `${base}/mcp`)
   assert.equal(card.tools[0].name, 'search_products')
   assert.equal(card.resources[0].uri, `${base}/llms.txt`)
-  assert.equal(card.links['terms-of-service'], `${base}/?legal=terminos`)
+  assert.equal(card.links['terms-of-service'], `${base}/terms`)
 })
