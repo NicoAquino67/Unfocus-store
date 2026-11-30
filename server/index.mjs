@@ -195,13 +195,14 @@ const sendMail = async ({ to, subject, text, replyTo, fromName = 'UnFocus' }) =>
     console.error('Email delivery failed:', error.message)
     return false
   }
+}
 
-  const abandonedCartDelayMs = Math.max(1, Number(process.env.ABANDONED_CART_DELAY_HOURS) || 24) * 60 * 60 * 1000
-  const abandonedCartRecoveryDays = 30
+const abandonedCartDelayMs = Math.max(1, Number(process.env.ABANDONED_CART_DELAY_HOURS) || 24) * 60 * 60 * 1000
+const abandonedCartRecoveryDays = 30
 
-  const sendAbandonedCartEmails = async () => {
-    const cutoff = Date.now() - abandonedCartDelayMs
-    const carts = await database.prepare(`
+const sendAbandonedCartEmails = async () => {
+  const cutoff = Date.now() - abandonedCartDelayMs
+  const carts = await database.prepare(`
       SELECT c.*
       FROM abandoned_carts c
       WHERE c.email != '' AND c.completed_at IS NULL AND c.reminded_at IS NULL AND c.updated_at <= ?
@@ -212,41 +213,40 @@ const sendMail = async ({ to, subject, text, replyTo, fromName = 'UnFocus' }) =>
         )
       ORDER BY c.updated_at
       LIMIT 50
-    `).all(cutoff)
-    for (const cart of carts) {
-      let items
-      try {
-        items = JSON.parse(cart.cart_json)
-        if (!Array.isArray(items) || !items.length) continue
-      } catch {
-        console.error('Invalid abandoned cart payload', { cartId: cart.id })
-        continue
-      }
-      const ids = [...new Set(items.map((item) => Number(item.productId)).filter(Number.isSafeInteger))]
-      const products = ids.length ? (await database.prepare(`SELECT id, name, stock_by_size, is_gift_card FROM products WHERE id IN (${ids.map(() => '?').join(', ')})`).all(...ids)) : []
-      const available = items.filter((item) => {
-        const product = products.find((candidate) => Number(candidate.id) === Number(item.productId))
-        if (!product) return false
-        if (product.is_gift_card) return true
-        return Number(JSON.parse(product.stock_by_size || '{}')[item.size] ?? 0) >= Number(item.quantity)
-      })
-      if (!available.length) {
-        await database.prepare('UPDATE abandoned_carts SET completed_at = ? WHERE id = ?').run(Date.now(), cart.id)
-        continue
-      }
-      const summary = available.map((item) => {
-        const product = products.find((candidate) => Number(candidate.id) === Number(item.productId))
-        return `- ${item.quantity} × ${product.name}${product.is_gift_card ? ' (tarjeta de regalo)' : ` · talle ${item.size}`}`
-      }).join('\n')
-      const recoveryUrl = `${publicBaseUrl.replace(/\/+$/, '')}/?recuperar=${cart.recovery_token}`
-      const sent = await sendMail({
-        to: cart.email,
-        subject: 'Tu selección de UnFocus todavía te espera',
-        text: `Hola,\n\nGuardamos estas prendas en tu bolsa:\n\n${summary}\n\nRetoma tu compra y revisa la disponibilidad actual aquí:\n${recoveryUrl}\n\nEl enlace vence en ${abandonedCartRecoveryDays} días.\n\nEquipo UnFocus`,
-        replyTo: storeSettings.email || undefined,
-      })
-      if (sent) await database.prepare('UPDATE abandoned_carts SET reminded_at = ? WHERE id = ? AND completed_at IS NULL').run(Date.now(), cart.id)
+  `).all(cutoff)
+  for (const cart of carts) {
+    let items
+    try {
+      items = JSON.parse(cart.cart_json)
+      if (!Array.isArray(items) || !items.length) continue
+    } catch {
+      console.error('Invalid abandoned cart payload', { cartId: cart.id })
+      continue
     }
+    const ids = [...new Set(items.map((item) => Number(item.productId)).filter(Number.isSafeInteger))]
+    const products = ids.length ? (await database.prepare(`SELECT id, name, stock_by_size, is_gift_card FROM products WHERE id IN (${ids.map(() => '?').join(', ')})`).all(...ids)) : []
+    const available = items.filter((item) => {
+      const product = products.find((candidate) => Number(candidate.id) === Number(item.productId))
+      if (!product) return false
+      if (product.is_gift_card) return true
+      return Number(JSON.parse(product.stock_by_size || '{}')[item.size] ?? 0) >= Number(item.quantity)
+    })
+    if (!available.length) {
+      await database.prepare('UPDATE abandoned_carts SET completed_at = ? WHERE id = ?').run(Date.now(), cart.id)
+      continue
+    }
+    const summary = available.map((item) => {
+      const product = products.find((candidate) => Number(candidate.id) === Number(item.productId))
+      return `- ${item.quantity} × ${product.name}${product.is_gift_card ? ' (tarjeta de regalo)' : ` · talle ${item.size}`}`
+    }).join('\n')
+    const recoveryUrl = `${publicBaseUrl.replace(/\/+$/, '')}/?recuperar=${cart.recovery_token}`
+    const sent = await sendMail({
+      to: cart.email,
+      subject: 'Tu selección de UnFocus todavía te espera',
+      text: `Hola,\n\nGuardamos estas prendas en tu bolsa:\n\n${summary}\n\nRetoma tu compra y revisa la disponibilidad actual aquí:\n${recoveryUrl}\n\nEl enlace vence en ${abandonedCartRecoveryDays} días.\n\nEquipo UnFocus`,
+      replyTo: storeSettings.email || undefined,
+    })
+    if (sent) await database.prepare('UPDATE abandoned_carts SET reminded_at = ? WHERE id = ? AND completed_at IS NULL').run(Date.now(), cart.id)
   }
 }
 
