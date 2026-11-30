@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { ArrowRight, Eye, EyeOff, Heart, LogOut, MapPin, PackageCheck, Pencil, Plus, ShieldCheck, Trash2, UserRound } from 'lucide-react'
+import { ArrowRight, Eye, EyeOff, FileText, Gift, Heart, LogOut, MapPin, PackageCheck, Pencil, Plus, ShieldCheck, Trash2, UserRound } from 'lucide-react'
 import { apiRequest, type AccountOrder, type AccountSummary, type AccountUser, type SavedAddress } from './api'
 import PriceTag from './PriceTag'
 import { formatPrice, getProductImage, type DisplayCurrency, type Product } from './catalog'
@@ -20,6 +20,7 @@ type AccountPanelProps = {
 
 const accountSections = [
   { id: 'orders', label: 'Pedidos' },
+  { id: 'gift-cards', label: 'Tarjetas de regalo' },
   { id: 'addresses', label: 'Direcciones' },
   { id: 'favorites', label: 'Favoritos' },
   { id: 'recommendations', label: 'Recomendaciones' },
@@ -64,6 +65,10 @@ function AccountPanel({ user, authLoading, currency, usdArsRate, orderToOpen, on
   const [addressMessage, setAddressMessage] = useState('')
   const [selectedOrderId, setSelectedOrderId] = useState<number | null>(orderToOpen)
   const [summaryError, setSummaryError] = useState('')
+  const [giftCode, setGiftCode] = useState('')
+  const [giftMessage, setGiftMessage] = useState('')
+  const [giftError, setGiftError] = useState('')
+  const [isClaimingGift, setIsClaimingGift] = useState(false)
   const [activeSection, setActiveSection] = useState<(typeof accountSections)[number]['id']>('orders')
 
   useEffect(() => {
@@ -77,6 +82,26 @@ function AccountPanel({ user, authLoading, currency, usdArsRate, orderToOpen, on
       .catch((requestError: Error) => { if (isCurrent) setSummaryError(requestError.message) })
     return () => { isCurrent = false }
   }, [user])
+
+  const claimGiftCard = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    setGiftError('')
+    setGiftMessage('')
+    setIsClaimingGift(true)
+    try {
+      const payload = await apiRequest<{ card: { code: string; balanceArs: number }; giftCards: NonNullable<AccountSummary['giftCards']> }>('/api/account/gift-cards', {
+        method: 'POST',
+        body: JSON.stringify({ code: giftCode }),
+      })
+      setSummary((current) => current ? { ...current, giftCards: payload.giftCards } : current)
+      setGiftMessage(`${payload.card.code} quedó guardada en tu cuenta. Saldo: ${formatPrice(payload.card.balanceArs, currency, usdArsRate)}.`)
+      setGiftCode('')
+    } catch (requestError) {
+      setGiftError(requestError instanceof Error ? requestError.message : 'No se pudo agregar la tarjeta.')
+    } finally {
+      setIsClaimingGift(false)
+    }
+  }
 
   useEffect(() => {
     if (activeSection !== 'orders' || orderToOpen === null || selectedOrderId !== orderToOpen || !summary?.orders.some((order) => order.id === orderToOpen)) return
@@ -294,6 +319,24 @@ function AccountPanel({ user, authLoading, currency, usdArsRate, orderToOpen, on
         ) : <button className="account-address__add" type="button" onClick={() => { setAddressDraft({ label: '', name: user.name, phone: user.phone, street: '', city: '', province: '', postalCode: '', isDefault: addresses.length === 0 }); setIsAddressFormOpen(true); setAddressError(''); setAddressMessage('') }}><Plus size={16} aria-hidden="true" /> Agregar dirección</button>}
       </section>
 
+      <section id="account-section-gift-cards" className="account-section" aria-labelledby="gift-cards-title" hidden={activeSection !== 'gift-cards'}>
+        <div className="account-section__heading"><div><p className="eyebrow">Saldo disponible</p><h2 id="gift-cards-title">Mis tarjetas de regalo</h2></div><Gift size={20} strokeWidth={1.6} aria-hidden="true" /></div>
+        <form className="account-gift-claim" onSubmit={(event) => { void claimGiftCard(event) }}>
+          <label className="account-field"><span>Agregar un código a esta cuenta</span><input required maxLength={30} value={giftCode} onChange={(event) => setGiftCode(event.target.value.toUpperCase())} placeholder="GC-XXXX-XXXX-XXXX" /></label>
+          <button className="button button--coral" type="submit" disabled={isClaimingGift}>{isClaimingGift ? 'Verificando…' : 'Canjear código'}</button>
+        </form>
+        {giftError && <p className="account-error" role="alert">{giftError}</p>}
+        {giftMessage && <p className="account-success" role="status">{giftMessage}</p>}
+        {summary?.giftCards.length ? <div className="account-gift-wallet">{summary.giftCards.map((card) => (
+          <article className="account-gift-card" key={card.id}>
+            <span>{card.orderReference ? `Pedido ${card.orderReference}` : 'Tarjeta vinculada'}</span>
+            <strong>{card.code}</strong>
+            <div><small>Saldo disponible</small><b>{formatPrice(card.balanceArs, currency, usdArsRate)}</b></div>
+            <p>Valor inicial: {formatPrice(card.initialArs, currency, usdArsRate)}</p>
+          </article>
+        ))}</div> : <p className="account-empty">Aún no tienes tarjetas guardadas. Ingresa un código para vincularlo a tu cuenta.</p>}
+      </section>
+
       <section id="account-section-orders" className="account-section" aria-labelledby="orders-title" hidden={activeSection !== 'orders'}>
         <div className="account-section__heading"><div><p className="eyebrow">Seguimiento</p><h2 id="orders-title">Pedidos recientes</h2></div><PackageCheck size={21} strokeWidth={1.6} aria-hidden="true" /></div>
         {summary?.orders.length ? <div className="account-orders">{summary.orders.map((order) => {
@@ -324,6 +367,9 @@ function AccountPanel({ user, authLoading, currency, usdArsRate, orderToOpen, on
               )}
               {order.status === 'pending_payment' && order.paymentUrl && (
                 <a className="account-order__pay" href={order.paymentUrl}>Continuar pago con Mercado Pago <ArrowRight size={15} aria-hidden="true" /></a>
+              )}
+              {['paid', 'shipped', 'delivered'].includes(order.status) && (
+                <a className="account-order__receipt" href={`/api/account/orders/${order.id}/receipt`} target="_blank" rel="noreferrer"><FileText size={14} aria-hidden="true" /> Ver comprobante interno</a>
               )}
               {isOpen && (
                 <div className="account-order__detail">

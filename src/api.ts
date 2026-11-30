@@ -95,7 +95,10 @@ export type AccountSummary = {
   favorites: Product[]
   orders: AccountOrder[]
   recommendations: Product[]
+  giftCards: AccountGiftCard[]
 }
+
+export type AccountGiftCard = { id: number; code: string; initialArs: number; balanceArs: number; createdAt: string; orderReference: string | null }
 
 export type AdminOrder = AccountOrder & {
   userName: string

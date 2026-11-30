@@ -452,4 +452,41 @@ test('checkout conserva el stock y lo restituye al cancelar', { timeout: 30000, 
     method: 'PATCH', cookie: login.cookie, body: { status: 'cancelled' },
   })
   assert.equal(cancelSpentGift.status, 409)
+
+  const generated = await request('/api/admin/gift-cards', {
+    method: 'POST', cookie: login.cookie, body: { amount: 50000, quantity: 2 },
+  })
+  assert.equal(generated.status, 201, JSON.stringify(generated.body))
+  assert.equal(generated.body.generated.length, 2)
+  assert.match(generated.body.generated[0].code, /^GC-[A-F0-9]{4}-[A-F0-9]{4}-[A-F0-9]{4}$/)
+  const claimed = await request('/api/account/gift-cards', {
+    method: 'POST', cookie: login.cookie, body: { code: generated.body.generated[0].code },
+  })
+  assert.equal(claimed.status, 200, JSON.stringify(claimed.body))
+  assert.equal(claimed.body.giftCards.some((entry) => entry.code === generated.body.generated[0].code), true)
+  const publicValidation = await request('/api/gift-cards/validate', {
+    method: 'POST', body: { code: generated.body.generated[0].code },
+  })
+  assert.equal(publicValidation.status, 403)
+  const ownerValidation = await request('/api/gift-cards/validate', {
+    method: 'POST', cookie: login.cookie, body: { code: generated.body.generated[0].code },
+  })
+  assert.equal(ownerValidation.status, 200)
+  assert.equal(ownerValidation.body.balanceArs, 50000)
+
+  const savedCart = await request('/api/cart-sessions', {
+    method: 'POST',
+    cookie: login.cookie,
+    body: { items: [{ productId: id, size: 'M', quantity: 1 }] },
+  })
+  assert.equal(savedCart.status, 200, JSON.stringify(savedCart.body))
+  assert.match(savedCart.body.token, /^[a-f0-9]{64}$/)
+  const recoveredCart = await request(`/api/cart-sessions/${savedCart.body.token}`)
+  assert.equal(recoveredCart.status, 200, JSON.stringify(recoveredCart.body))
+  assert.deepEqual(recoveredCart.body.items, [{ productId: id, size: 'M', quantity: 1 }])
+  const completedCart = await request('/api/cart-sessions', {
+    method: 'POST',
+    body: { token: savedCart.body.token, items: [] },
+  })
+  assert.equal(completedCart.status, 200)
 })

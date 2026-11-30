@@ -49,6 +49,7 @@ Cuenta de cliente
 [x] Registro, login y logout (cookies HttpOnly, scrypt)
 [x] Recuperación de contraseña por email
 [x] Favoritos, pedidos y notificaciones por cuenta
+[x] Vinculación de tarjetas de regalo a la cuenta, consulta de saldo y reutilización desde el checkout
 [x] Reseñas de producto
 
 Checkout y pagos
@@ -70,14 +71,14 @@ Pedidos y logística
 [x] Panel admin: pedidos con dirección de entrega y formulario de despacho
 [x] Restaurar stock cuando el admin cancela un pedido manualmente (hoy solo lo hace la cancelación automática)
 [~] Etiquetas de envío / integración con Correo Argentino: código listo en dev, faltan tus credenciales (ver ACCIONES TUYAS arriba)
-[ ] generacion de codigo de regalo
+[x] Generación manual de códigos de regalo desde el panel admin, con monto y cantidad configurables
 
 Emails transaccionales
 [x] Pago recibido, pedido despachado, pedido cancelado, recuperación de contraseña, contacto
 [x] Configurar SMTP real (SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, CONTACT_FROM_EMAIL) y probar el envío
 [x] Email de pedido creado / bienvenida
-[ ] email de confirmacion de compra (envio de codigo si existe)
-[ ]crear mail contacto@unfocus.shop
+[x] Email de confirmación de compra con envío del código de tarjeta de regalo cuando corresponde
+[x] crear mail contacto@unfocus.shop
 
 Legales (Argentina)
 [x] Términos y condiciones, privacidad, cambios y devoluciones, botón de arrepentimiento
@@ -105,7 +106,7 @@ Descubrimiento
 [ ] Categorías y navegación por menús (hombre / mujer / niños / novedades / ofertas)
 [x] Ordenar por precio, novedad y popularidad
 [x] Paginación o carga infinita
-[ ] Colores y variantes de producto
+[x] Colores y variantes de producto
 [ ] Productos relacionados y "completa el look"
 [x] Vistos recientemente
 [ ] Páginas de colección / lookbook
@@ -114,22 +115,22 @@ Ficha de producto
 [x] Zoom y más imágenes por producto (3 a 10; video pendiente)
 [x] Aviso "volver a tener stock" por email
 [x] Tarifas de envío por provincia, con margen fijo y tarifa general alternativa, editables desde el panel admin
-[ ] Estimación de fecha de entrega
+[x] Estimación de fecha de entrega en el checkout según retiro o provincia, calculada en días hábiles
 [x] Preguntas y respuestas
 
 Checkout
 [x] Compra como invitado
 [x] Cupones y códigos de descuento
-[x] Tarjeta de regalo
+[x] Tarjeta de regalo: validación de código y saldo, consumo parcial/total y elección explícita antes del pago para usar o conservar el saldo
 [x] Múltiples direcciones guardadas en la cuenta y selección en el checkout
-[ ] Recuperación de carrito abandonado por email
+[x] Recuperación de carrito abandonado por email con persistencia, recordatorio configurable y enlace privado para restaurar la bolsa
 [~] Seguimiento de envío integrado con el transporte: consulta por API lista en /api/admin/orders/:id/correo-argentino/tracking; falta mostrarla al cliente y tus credenciales
 
 Cuenta y fidelización
 [ ] Programa de membresía / puntos
 [ ] Devolución y cambio iniciados desde la cuenta
 [ ] Lista de deseos compartible
-[ ] Comprobante / factura electrónica (AFIP)
+[~] Comprobante interno descargable desde la cuenta; la factura electrónica ARCA/AFIP sigue pendiente de CUIT, certificados, punto de venta y tipo de comprobante habilitados
 
 Marketing y SEO
 [x] SEO: meta tags por producto, sitemap, datos estructurados (las URLs limpias siguen pendientes: hoy son ?producto=slug)
@@ -142,7 +143,7 @@ Operación y calidad
 [x] Reportes de ventas y stock bajo
 [ ] Importación/exportación de catálogo (CSV)
 [ ] Multi-idioma y multi-moneda de cobro
-[x] Tests automatizados: `npm test` (15 pruebas), `npm run lint` y `npm run build`; falta cobertura E2E
+[x] Tests automatizados: `npm test` (23 pruebas registradas), `npm run lint` y `npm run build`; falta cobertura E2E
 [ ] Accesibilidad: axe-core WCAG 2.2 AA sin violaciones en tienda, ficha, bolsa, checkout, cuenta, legales y admin; falta prueba manual con lector de pantalla/zoom 200 % y Lighthouse de rendimiento
 [ ] Migrar de SQLite a PostgreSQL si crece el volumen
 [ ] Páginas de ayuda / FAQ y chat de soporte
@@ -155,6 +156,7 @@ Operación y calidad
 ## Pendiente antes de lanzar (acciones tuyas)
 [ ] Definir MP_WEBHOOK_SECRET (clave secreta de Webhooks de Mercado Pago)
 [ ] Cargar datos bancarios de transferencia y datos legales en el panel admin
+[ ] Configurar CUIT, certificado/clave ARCA, autorización WSAA/WSFE, punto de venta y tipo de comprobante antes de habilitar facturación electrónica
 [ ] Probar en la web con pagos reales/sandbox: cupones, invitado, tarjeta de regalo, transferencia
 [~] Si se necesitan en la web, subir por separado las imágenes de `ident/`: los seis recortes están en `ident/tarjetas/`, fuera de Git y aún no están en producción
 

@@ -46,6 +46,16 @@ img { display: block; max-width: 100%; }
 .checkout-form__guest button { background: none; border: 0; padding: 0; text-decoration: underline; cursor: pointer; font: inherit; }
 
 .checkout-form__coupon { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: end; }
+.checkout-form__wallet { grid-column: 1 / -1; display: grid; gap: 5px; color: var(--ink-soft); font-size: .78rem; }
+.checkout-form__wallet select { min-height: 36px; padding: 0 10px; border: 1px solid var(--line); background: #fff; color: var(--ink); font: inherit; }
+.checkout-form__gift-choice { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 12px 0 0; padding: 13px; border: 1px solid var(--line); background: #fff; }
+.checkout-form__gift-choice.is-active { border-color: #a9c9d5; background: #f1f8fb; }
+.checkout-form__gift-choice > div { display: grid; gap: 4px; }
+.checkout-form__gift-choice strong { color: var(--ink); font-size: .85rem; }
+.checkout-form__gift-choice span { color: var(--ink-soft); font-size: .78rem; }
+.checkout-form__gift-choice button { flex: none; min-height: 36px; padding: 0 14px; border: 1px solid var(--brand-blue-deep); border-radius: 999px; background: #fff; color: var(--brand-blue-deep); font: 700 .78rem var(--sans); cursor: pointer; }
+.checkout-form__gift-choice.is-active button { background: var(--brand-blue-deep); color: #fff; }
+.checkout-form__delivery-estimate { margin: 10px 0 0; padding: 10px 12px; border-left: 3px solid var(--brand-blue); background: #f1f8fb; color: var(--ink-soft); font-size: .78rem; line-height: 1.5; }
 .checkout-form__coupon p { grid-column: 1 / -1; margin: 0; font-size: .8rem; }
 .checkout-form__coupon button { min-height: 40px; padding: 0 16px; border: 1px solid currentColor; border-radius: 999px; background: none; cursor: pointer; }
 

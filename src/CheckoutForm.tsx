@@ -5,7 +5,7 @@ import { apiRequest, type AccountUser, type SavedAddress, type ShippingDetails, 
 export type PaymentMethod = 'mercadopago' | 'transfer'
 export type GuestDetails = { name: string; email: string; phone: string }
 export type CheckoutPayload = { shipping: ShippingDetails; acceptTerms: boolean; paymentMethod: PaymentMethod; expectedShippingCostArs?: number; guest?: GuestDetails; couponCode?: string; giftCardCode?: string }
-import { calculateShipping } from './shipping'
+import { calculateShipping, formatDeliveryEstimate } from './shipping'
 import { formatPrice, type DisplayCurrency } from './catalog'
 import provinces from '../server/provinces.json'
 
@@ -25,6 +25,8 @@ type CheckoutFormProps = {
   onSubmit: (payload: CheckoutPayload) => void
 }
 
+const cartSessionStorageKey = 'unfocus-cart-session'
+
 function CheckoutForm({ user, subtotal, digitalOnly, items, shipping, transfer, currency, usdArsRate, isSubmitting, onBack, onOpenTerms, onRequestLogin, onSubmit }: CheckoutFormProps) {
   const [form, setForm] = useState<ShippingDetails>({ method: 'delivery', name: user?.name ?? '', phone: user?.phone ?? '', street: '', city: '', province: '', postalCode: '', notes: '' })
   const [couponInput, setCouponInput] = useState('')
@@ -32,6 +34,8 @@ function CheckoutForm({ user, subtotal, digitalOnly, items, shipping, transfer, 
   const [couponMessage, setCouponMessage] = useState('')
   const [giftInput, setGiftInput] = useState('')
   const [appliedGift, setAppliedGift] = useState<{ code: string; balanceArs: number } | null>(null)
+  const [useGiftBalance, setUseGiftBalance] = useState(true)
+  const [accountGiftCards, setAccountGiftCards] = useState<{ code: string; balanceArs: number }[]>([])
   const [giftMessage, setGiftMessage] = useState('')
   const [guestEmail, setGuestEmail] = useState('')
   const [acceptTerms, setAcceptTerms] = useState(false)
@@ -66,14 +70,37 @@ function CheckoutForm({ user, subtotal, digitalOnly, items, shipping, transfer, 
     return () => { isCurrent = false }
   }, [canPickup, isGuest])
 
+  useEffect(() => {
+    if (!user) return
+    let isCurrent = true
+    apiRequest<{ giftCards: { code: string; balanceArs: number }[] }>('/api/account/gift-cards')
+      .then(({ giftCards }) => { if (isCurrent) setAccountGiftCards(giftCards.filter((card) => card.balanceArs > 0)) })
+      .catch(() => undefined)
+    return () => { isCurrent = false }
+  }, [user])
+
   const discount = Math.min(appliedCoupon?.discountArs ?? 0, subtotal)
   const shippingCost = digitalOnly ? 0 : calculateShipping(subtotal, form.method, shipping, form.province)
-  const giftDiscount = Math.min(appliedGift?.balanceArs ?? 0, subtotal - discount + shippingCost)
+  const giftDiscount = useGiftBalance ? Math.min(appliedGift?.balanceArs ?? 0, subtotal - discount + shippingCost) : 0
+  const deliveryEstimate = formatDeliveryEstimate(digitalOnly ? 'digital' as ShippingDetails['method'] : form.method, form.province)
+
+  useEffect(() => {
+    if (!isGuest || !guestEmail.trim()) return
+    const timer = window.setTimeout(() => {
+      const storedToken = window.localStorage.getItem(cartSessionStorageKey) ?? undefined
+      void apiRequest<{ token: string }>('/api/cart-sessions', {
+        method: 'POST',
+        body: JSON.stringify({ token: storedToken, email: guestEmail, items }),
+      }).then(({ token }) => window.localStorage.setItem(cartSessionStorageKey, token)).catch(() => undefined)
+    }, 700)
+    return () => window.clearTimeout(timer)
+  }, [guestEmail, isGuest, items])
   const applyGiftCard = async () => {
     setGiftMessage('')
     try {
       const result = await apiRequest<{ code: string; balanceArs: number }>('/api/gift-cards/validate', { method: 'POST', body: JSON.stringify({ code: giftInput }) })
       setAppliedGift(result)
+      setUseGiftBalance(true)
       setGiftMessage(`Tarjeta aplicada. Saldo disponible: ${formatPrice(result.balanceArs, currency, usdArsRate)}.`)
     } catch (requestError) {
       setAppliedGift(null)
@@ -102,7 +129,7 @@ function CheckoutForm({ user, subtotal, digitalOnly, items, shipping, transfer, 
       ...(!digitalOnly ? { expectedShippingCostArs: shippingCost } : {}),
       acceptTerms,
       paymentMethod: paymentMethod === 'transfer' && !transfer ? 'mercadopago' : paymentMethod,
-      ...(appliedGift ? { giftCardCode: appliedGift.code } : {}),
+      ...(appliedGift && useGiftBalance ? { giftCardCode: appliedGift.code } : {}),
       ...(appliedCoupon ? { couponCode: appliedCoupon.code } : {}),
       ...(isGuest ? { guest: { name: form.name, email: guestEmail, phone: form.phone } } : {}),
     })
@@ -154,6 +181,7 @@ function CheckoutForm({ user, subtotal, digitalOnly, items, shipping, transfer, 
           <label><span>Provincia</span><select required value={form.province} onChange={(event) => update('province', event.target.value)}><option value="">Selecciona</option>{provinces.map((province) => <option key={province} value={province}>{province}</option>)}</select></label>
         </>
       )}
+      {deliveryEstimate && <p className="checkout-form__delivery-estimate" role="status"><strong>Entrega estimada:</strong> {deliveryEstimate}. La fecha se confirma al despachar el pedido.</p>}
       <label><span>Indicaciones (opcional)</span><textarea rows={2} maxLength={200} value={form.notes} onChange={(event) => update('notes', event.target.value)} placeholder="Horario, referencias, timbre…" /></label>
       {!digitalOnly && (
       <>
@@ -165,6 +193,13 @@ function CheckoutForm({ user, subtotal, digitalOnly, items, shipping, transfer, 
       <div className="checkout-form__coupon">
         <label><span>Tarjeta de regalo</span><input value={giftInput} maxLength={30} onChange={(event) => { setGiftInput(event.target.value.toUpperCase()); setAppliedGift(null) }} placeholder="GC-XXXX-XXXX-XXXX" /></label>
         <button type="button" disabled={!giftInput.trim()} onClick={() => { void applyGiftCard() }}>Aplicar</button>
+        {accountGiftCards.length > 0 && <label className="checkout-form__wallet"><span>Usar una tarjeta guardada en mi cuenta</span><select value="" onChange={(event) => {
+          const code = event.target.value
+          if (!code) return
+          setGiftInput(code)
+          setAppliedGift(null)
+          setGiftMessage('Código seleccionado. Pulsa Aplicar para usarlo.')
+        }}><option value="">Selecciona una tarjeta</option>{accountGiftCards.map((card) => <option key={card.code} value={card.code}>{card.code} · {formatPrice(card.balanceArs, currency, usdArsRate)}</option>)}</select></label>}
         {giftMessage && <p role="status">{giftMessage}</p>}
       </div>
       </>
@@ -176,6 +211,17 @@ function CheckoutForm({ user, subtotal, digitalOnly, items, shipping, transfer, 
         <div><dt>{isDelivery ? 'Envío' : 'Retiro'}</dt><dd>{isDelivery && !form.province ? 'Selecciona una provincia' : shippingCost > 0 ? formatPrice(shippingCost, currency, usdArsRate) : 'Sin cargo'}</dd></div>
         <div className="checkout-form__total"><dt>Total</dt><dd>{isDelivery && !form.province ? 'Selecciona una provincia' : formatPrice(subtotal - discount + shippingCost - giftDiscount, currency, usdArsRate)}</dd></div>
       </dl>
+      {appliedGift && (
+        <div className={`checkout-form__gift-choice${useGiftBalance ? ' is-active' : ''}`}>
+          <div>
+            <strong>{useGiftBalance ? 'Saldo de regalo incluido' : 'Saldo de regalo reservado, sin usar'}</strong>
+            <span>{appliedGift.code} · {formatPrice(appliedGift.balanceArs, currency, usdArsRate)} disponibles</span>
+          </div>
+          <button type="button" aria-pressed={useGiftBalance} onClick={() => setUseGiftBalance((current) => !current)}>
+            {useGiftBalance ? 'No usar mi saldo' : 'Usar mi saldo'}
+          </button>
+        </div>
+      )}
       {isDelivery && shipping && shipping.freeThresholdArs > 0 && shippingCost > 0 && <p className="checkout-form__hint">Envío gratis desde {formatPrice(shipping.freeThresholdArs, currency, usdArsRate)}.</p>}
       {transfer && (
         <fieldset className="checkout-form__methods">

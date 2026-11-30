@@ -169,6 +169,15 @@ CREATE TABLE gift_cards (
   FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
+CREATE TABLE gift_card_accounts (
+  gift_card_id BIGINT PRIMARY KEY,
+  user_id BIGINT NOT NULL,
+  claimed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (gift_card_id) REFERENCES gift_cards(id) ON DELETE CASCADE,
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+  KEY gift_card_accounts_user_idx (user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
 CREATE TABLE coupons (
   id BIGINT PRIMARY KEY AUTO_INCREMENT,
   code VARCHAR(255) COLLATE utf8mb4_general_ci NOT NULL UNIQUE,
@@ -206,6 +215,18 @@ CREATE TABLE saved_addresses (
   is_default BIGINT NOT NULL DEFAULT 0,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   KEY saved_addresses_user_id_idx (user_id, is_default DESC, id DESC),
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
+CREATE TABLE abandoned_carts (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  recovery_token VARCHAR(64) COLLATE utf8mb4_general_ci NOT NULL UNIQUE,
+  user_id BIGINT,
+  email VARCHAR(254) COLLATE utf8mb4_general_ci NOT NULL DEFAULT (''),
+  cart_json TEXT NOT NULL,
+  updated_at BIGINT NOT NULL,
+  reminded_at BIGINT,
+  completed_at BIGINT,
   FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 

@@ -530,6 +530,17 @@ const readLegalPage = (): LegalPageKey | null => {
 }
 
 const recentlyViewedKey = 'unfocus-recently-viewed'
+const cartStorageKey = 'unfocus-cart'
+const cartSessionStorageKey = 'unfocus-cart-session'
+const readStoredCart = (): Record<string, number> => {
+  try {
+    const stored: unknown = JSON.parse(window.localStorage.getItem(cartStorageKey) ?? '{}')
+    if (!stored || Array.isArray(stored) || typeof stored !== 'object') return {}
+    return Object.fromEntries(Object.entries(stored).filter(([key, quantity]) => /^[0-9]+:.{1,64}$/.test(key) && Number.isInteger(quantity) && Number(quantity) > 0 && Number(quantity) <= 20))
+  } catch {
+    return {}
+  }
+}
 const readRecentlyViewed = (): string[] => {
   try {
     const stored: unknown = JSON.parse(window.localStorage.getItem(recentlyViewedKey) ?? '[]')
@@ -600,7 +611,7 @@ function App() {
   const [selectedSizes, setSelectedSizes] = useState<Record<number, string>>({})
   const [selectedProductViews, setSelectedProductViews] = useState<Record<number, number>>({})
   const [selectedProductSlug, setSelectedProductSlug] = useState(() => new URLSearchParams(window.location.search).get('producto'))
-  const [cart, setCart] = useState<Record<string, number>>({})
+  const [cart, setCart] = useState<Record<string, number>>(readStoredCart)
   const [favorites, setFavorites] = useState<number[]>([])
   const [notifications, setNotifications] = useState<AccountNotification[]>([])
   const [orderToOpen, setOrderToOpen] = useState<number | null>(null)
@@ -684,6 +695,45 @@ function App() {
     apiRequest<{ products: Product[] }>('/api/products')
       .then(({ products: apiProducts }) => { if (isCurrent) setProducts(apiProducts.map(normalizeProductFacets)) })
       .catch(() => undefined)
+    return () => { isCurrent = false }
+  }, [])
+
+  useEffect(() => {
+    window.localStorage.setItem(cartStorageKey, JSON.stringify(cart))
+    if (authLoading) return
+    const items = Object.entries(cart).map(([key, quantity]) => {
+      const [productId, size] = key.split(':')
+      return { productId: Number(productId), size, quantity }
+    })
+    const timer = window.setTimeout(() => {
+      const storedToken = window.localStorage.getItem(cartSessionStorageKey) ?? undefined
+      void apiRequest<{ token: string }>('/api/cart-sessions', {
+        method: 'POST',
+        body: JSON.stringify({ token: storedToken, items }),
+      }).then(({ token }) => window.localStorage.setItem(cartSessionStorageKey, token)).catch(() => undefined)
+    }, 500)
+    return () => window.clearTimeout(timer)
+  }, [authLoading, cart])
+
+  useEffect(() => {
+    const url = new URL(window.location.href)
+    const recoveryToken = url.searchParams.get('recuperar')
+    if (!recoveryToken) return
+    let isCurrent = true
+    apiRequest<{ items: { productId: number; size: string; quantity: number }[] }>(`/api/cart-sessions/${encodeURIComponent(recoveryToken)}`)
+      .then(({ items }) => {
+        if (!isCurrent) return
+        setCart(Object.fromEntries(items.map((item) => [`${item.productId}:${item.size}`, item.quantity])))
+        window.localStorage.setItem(cartSessionStorageKey, recoveryToken)
+        setIsCartOpen(true)
+        setNotice('Recuperamos tu bolsa. Revisa cantidades y disponibilidad antes de comprar.')
+      })
+      .catch((requestError: Error) => { if (isCurrent) setNotice(requestError.message) })
+      .finally(() => {
+        if (!isCurrent) return
+        url.searchParams.delete('recuperar')
+        window.history.replaceState({}, '', url)
+      })
     return () => { isCurrent = false }
   }, [])
 

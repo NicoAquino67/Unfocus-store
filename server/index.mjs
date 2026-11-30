@@ -44,6 +44,29 @@ await mkdir(uploadDirectory, { recursive: true })
 
 const database = createMysqlDatabase()
 await database.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(Date.now())
+await database.prepare(`
+  CREATE TABLE IF NOT EXISTS gift_card_accounts (
+    gift_card_id BIGINT PRIMARY KEY,
+    user_id BIGINT NOT NULL,
+    claimed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (gift_card_id) REFERENCES gift_cards(id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    KEY gift_card_accounts_user_idx (user_id)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin
+`).run()
+await database.prepare(`
+  CREATE TABLE IF NOT EXISTS abandoned_carts (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT,
+    recovery_token VARCHAR(64) COLLATE utf8mb4_general_ci NOT NULL UNIQUE,
+    user_id BIGINT,
+    email VARCHAR(254) COLLATE utf8mb4_general_ci NOT NULL DEFAULT (''),
+    cart_json TEXT NOT NULL,
+    updated_at BIGINT NOT NULL,
+    reminded_at BIGINT,
+    completed_at BIGINT,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin
+`).run()
 
 const hashPassword = async (password) => {
   const salt = randomBytes(16).toString('hex')
@@ -111,6 +134,12 @@ const calculateShippingCost = (subtotal, method, province, provinceRates) => {
 }
 
 const cleanText = (value, maxLength) => typeof value === 'string' ? value.replace(/[\r\n\t]+/g, ' ').trim().slice(0, maxLength) : ''
+const escapeHtml = (value) => String(value ?? '')
+  .replaceAll('&', '&amp;')
+  .replaceAll('<', '&lt;')
+  .replaceAll('>', '&gt;')
+  .replaceAll('"', '&quot;')
+  .replaceAll("'", '&#039;')
 
 const parseShippingDetails = (input, subtotal, provinceRates) => {
   const method = input?.method === 'pickup' ? 'pickup' : 'delivery'
@@ -165,6 +194,59 @@ const sendMail = async ({ to, subject, text, replyTo, fromName = 'UnFocus' }) =>
   } catch (error) {
     console.error('Email delivery failed:', error.message)
     return false
+  }
+
+  const abandonedCartDelayMs = Math.max(1, Number(process.env.ABANDONED_CART_DELAY_HOURS) || 24) * 60 * 60 * 1000
+  const abandonedCartRecoveryDays = 30
+
+  const sendAbandonedCartEmails = async () => {
+    const cutoff = Date.now() - abandonedCartDelayMs
+    const carts = await database.prepare(`
+      SELECT c.*
+      FROM abandoned_carts c
+      WHERE c.email != '' AND c.completed_at IS NULL AND c.reminded_at IS NULL AND c.updated_at <= ?
+        AND NOT EXISTS (
+          SELECT 1
+          FROM orders o JOIN users u ON u.id = o.user_id
+          WHERE u.email = c.email AND o.created_at >= FROM_UNIXTIME(c.updated_at / 1000)
+        )
+      ORDER BY c.updated_at
+      LIMIT 50
+    `).all(cutoff)
+    for (const cart of carts) {
+      let items
+      try {
+        items = JSON.parse(cart.cart_json)
+        if (!Array.isArray(items) || !items.length) continue
+      } catch {
+        console.error('Invalid abandoned cart payload', { cartId: cart.id })
+        continue
+      }
+      const ids = [...new Set(items.map((item) => Number(item.productId)).filter(Number.isSafeInteger))]
+      const products = ids.length ? (await database.prepare(`SELECT id, name, stock_by_size, is_gift_card FROM products WHERE id IN (${ids.map(() => '?').join(', ')})`).all(...ids)) : []
+      const available = items.filter((item) => {
+        const product = products.find((candidate) => Number(candidate.id) === Number(item.productId))
+        if (!product) return false
+        if (product.is_gift_card) return true
+        return Number(JSON.parse(product.stock_by_size || '{}')[item.size] ?? 0) >= Number(item.quantity)
+      })
+      if (!available.length) {
+        await database.prepare('UPDATE abandoned_carts SET completed_at = ? WHERE id = ?').run(Date.now(), cart.id)
+        continue
+      }
+      const summary = available.map((item) => {
+        const product = products.find((candidate) => Number(candidate.id) === Number(item.productId))
+        return `- ${item.quantity} × ${product.name}${product.is_gift_card ? ' (tarjeta de regalo)' : ` · talle ${item.size}`}`
+      }).join('\n')
+      const recoveryUrl = `${publicBaseUrl.replace(/\/+$/, '')}/?recuperar=${cart.recovery_token}`
+      const sent = await sendMail({
+        to: cart.email,
+        subject: 'Tu selección de UnFocus todavía te espera',
+        text: `Hola,\n\nGuardamos estas prendas en tu bolsa:\n\n${summary}\n\nRetoma tu compra y revisa la disponibilidad actual aquí:\n${recoveryUrl}\n\nEl enlace vence en ${abandonedCartRecoveryDays} días.\n\nEquipo UnFocus`,
+        replyTo: storeSettings.email || undefined,
+      })
+      if (sent) await database.prepare('UPDATE abandoned_carts SET reminded_at = ? WHERE id = ? AND completed_at IS NULL').run(Date.now(), cart.id)
+    }
   }
 }
 
@@ -965,7 +1047,52 @@ app.get('/api/account/summary', requireAuth, async (request, response) => {
   const favoriteIds = new Set(favoriteRows.map((product) => product.id))
   let recommendations = (await allProducts.all()).map(productFromRow).filter((product) => !favoriteIds.has(product.id) && !purchasedIds.has(product.id)).slice(0, 4)
   if (!recommendations.length) recommendations = (await allProducts.all()).map(productFromRow).filter((product) => !favoriteIds.has(product.id)).slice(0, 4)
-  response.json({ favorites: favoriteRows.map(productFromRow), orders, recommendations })
+  response.json({ favorites: favoriteRows.map(productFromRow), orders, recommendations, giftCards: (await accountGiftCards(request.user.id)) })
+})
+
+app.get('/api/account/orders/:id/receipt', requireAuth, async (request, response) => {
+  const orderId = Number(request.params.id)
+  if (!Number.isSafeInteger(orderId) || orderId < 1) return response.status(400).json({ error: 'Pedido inválido.' })
+  const order = (await database.prepare(`
+    SELECT o.*, u.name AS user_name, u.email AS user_email
+    FROM orders o JOIN users u ON u.id = o.user_id
+    WHERE o.id = ? AND o.user_id = ?
+  `).get(orderId, request.user.id))
+  if (!order) return response.status(404).json({ error: 'Pedido no encontrado.' })
+  if (!['paid', 'shipped', 'delivered'].includes(order.status)) return response.status(409).json({ error: 'El comprobante estará disponible cuando el pago esté confirmado.' })
+  const items = (await database.prepare('SELECT product_name, size, quantity, unit_price_ars FROM order_items WHERE order_id = ? ORDER BY id').all(orderId))
+  const subtotal = items.reduce((total, item) => total + Number(item.quantity) * Number(item.unit_price_ars), 0)
+  const rows = items.map((item) => `
+    <tr><td>${escapeHtml(item.product_name)}<small>${escapeHtml(item.size)}</small></td>
+    <td>${Number(item.quantity)}</td><td>${escapeHtml(formatArs(item.unit_price_ars))}</td>
+    <td>${escapeHtml(formatArs(Number(item.quantity) * Number(item.unit_price_ars)))}</td></tr>`).join('')
+  const date = new Intl.DateTimeFormat('es-AR', { dateStyle: 'long', timeZone: 'America/Argentina/Buenos_Aires' }).format(new Date(order.created_at.replace(' ', 'T') + 'Z'))
+  response.type('html').send(`<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Comprobante ${escapeHtml(order.reference)} · UnFocus</title>
+<style>
+  body{max-width:760px;margin:0 auto;padding:40px 24px;color:#1f2933;font:14px Arial,sans-serif}
+  header{display:flex;justify-content:space-between;gap:24px;border-bottom:2px solid #173f5f;padding-bottom:20px}
+  h1{margin:0;color:#173f5f;font-size:28px}.muted,small{color:#667}.warning{margin:24px 0;padding:12px;border:1px solid #d6a84b;background:#fff8e8}
+  table{width:100%;border-collapse:collapse;margin:24px 0}th,td{padding:10px;border-bottom:1px solid #ddd;text-align:left}th:nth-child(n+2),td:nth-child(n+2){text-align:right}small{display:block}
+  .totals{width:min(360px,100%);margin-left:auto}.totals div{display:flex;justify-content:space-between;gap:20px;padding:6px 0}.totals .grand{border-top:2px solid #173f5f;font-size:18px;font-weight:bold}
+  footer{margin-top:40px;padding-top:16px;border-top:1px solid #ddd;color:#667;font-size:12px}@media print{body{padding:0}.warning{background:none}}
+</style></head><body>
+<header><div><h1>UnFocus</h1><p class="muted">${escapeHtml(storeSettings.legalName || 'Tienda UnFocus')}</p></div>
+<div><strong>Comprobante interno</strong><p>${escapeHtml(order.reference)}<br>${escapeHtml(date)}</p></div></header>
+<div class="warning"><strong>Documento no fiscal:</strong> este comprobante acredita la compra dentro de UnFocus, pero no reemplaza una factura electrónica de ARCA/AFIP.</div>
+<section><p><strong>Cliente:</strong> ${escapeHtml(order.user_name)}<br><strong>Correo:</strong> ${escapeHtml(order.user_email)}</p></section>
+<table><thead><tr><th>Producto</th><th>Cant.</th><th>Precio</th><th>Subtotal</th></tr></thead><tbody>${rows}</tbody></table>
+<div class="totals">
+  <div><span>Productos</span><strong>${escapeHtml(formatArs(subtotal))}</strong></div>
+  ${Number(order.discount_ars) ? `<div><span>Descuento ${escapeHtml(order.coupon_code)}</span><strong>-${escapeHtml(formatArs(order.discount_ars))}</strong></div>` : ''}
+  ${Number(order.shipping_cost_ars) ? `<div><span>Envío</span><strong>${escapeHtml(formatArs(order.shipping_cost_ars))}</strong></div>` : ''}
+  ${Number(order.gift_card_ars) ? `<div><span>Tarjeta de regalo</span><strong>-${escapeHtml(formatArs(order.gift_card_ars))}</strong></div>` : ''}
+  <div class="grand"><span>Total pagado</span><span>${escapeHtml(formatArs(order.total_ars))}</span></div>
+</div>
+<footer><p>${escapeHtml(storeSettings.legalName || 'UnFocus')}${storeSettings.taxId ? ` · CUIT ${escapeHtml(storeSettings.taxId)}` : ''}${storeSettings.address ? ` · ${escapeHtml(storeSettings.address)}` : ''}</p>
+<p>${escapeHtml(storeSettings.email)}${storeSettings.phone ? ` · ${escapeHtml(storeSettings.phone)}` : ''}</p></footer>
+</body></html>`)
 })
 
 app.post('/api/account/favorites/:productId', requireAuth, async (request, response) => {
@@ -1063,8 +1190,14 @@ const createOrderRecord = async (request, items, shipping, { notify = true, paym
     const giftCardCode = typeof request.body?.giftCardCode === 'string' ? request.body.giftCardCode.trim() : ''
     if (giftCardCode) {
       if (orderItems.some((item) => item.product.isGiftCard)) throw new Error('Una tarjeta de regalo no se puede pagar con otra tarjeta de regalo.')
-      giftCard = (await database.prepare('SELECT id, code, balance_ars AS balance FROM gift_cards WHERE code = ? FOR UPDATE').get(giftCardCode))
+      giftCard = (await database.prepare(`
+        SELECT g.id, g.code, g.balance_ars AS balance, a.user_id AS ownerUserId
+        FROM gift_cards g
+        LEFT JOIN gift_card_accounts a ON a.gift_card_id = g.id
+        WHERE g.code = ? FOR UPDATE
+      `).get(giftCardCode))
       if (!giftCard || giftCard.balance <= 0) throw new Error('La tarjeta de regalo no es válida o no tiene saldo.')
+      if (giftCard.ownerUserId && Number(giftCard.ownerUserId) !== Number(userId)) throw new Error('Esta tarjeta está vinculada a otra cuenta.')
       giftApplied = Math.min(giftCard.balance, payable)
     }
     const total = payable - giftApplied
@@ -1177,15 +1310,139 @@ const cancelExpiredPendingOrders = async () => {
 await cancelExpiredPendingOrders()
 setInterval(cancelExpiredPendingOrders, 60 * 60 * 1000).unref()
 
+const cartSessionTokenPattern = /^[a-f0-9]{64}$/
+const parseCartItems = (value) => {
+  if (!Array.isArray(value) || value.length > 20) throw new Error('La bolsa no es válida.')
+  return value.map((item) => {
+    const productId = Number(item?.productId)
+    const quantity = Number(item?.quantity)
+    const size = typeof item?.size === 'string' ? item.size.slice(0, 64) : ''
+    if (!Number.isSafeInteger(productId) || productId < 1 || !Number.isInteger(quantity) || quantity < 1 || quantity > 20 || !size) throw new Error('La bolsa contiene un producto inválido.')
+    return { productId, size, quantity }
+  })
+}
+
+app.post('/api/cart-sessions', async (request, response) => {
+  try {
+    const existingToken = typeof request.body?.token === 'string' ? request.body.token.trim().toLowerCase() : ''
+    const token = cartSessionTokenPattern.test(existingToken) ? existingToken : randomBytes(32).toString('hex')
+    const items = parseCartItems(request.body?.items)
+    if (!items.length) {
+      await database.prepare('UPDATE abandoned_carts SET completed_at = ? WHERE recovery_token = ?').run(Date.now(), token)
+      return response.json({ token })
+    }
+    const rawEmail = request.user?.email ?? request.body?.email ?? ''
+    const email = typeof rawEmail === 'string' ? rawEmail.trim().toLowerCase() : ''
+    if (email && (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) throw new Error('Escribe un correo válido para recuperar la bolsa.')
+    const ids = [...new Set(items.map((item) => item.productId))]
+    const found = ids.length ? (await database.prepare(`SELECT id FROM products WHERE id IN (${ids.map(() => '?').join(', ')})`).all(...ids)) : []
+    if (found.length !== ids.length) throw new Error('La bolsa contiene productos que ya no están disponibles.')
+    const now = Date.now()
+    const existing = (await database.prepare('SELECT id FROM abandoned_carts WHERE recovery_token = ?').get(token))
+    if (existing) {
+      await database.prepare(`
+        UPDATE abandoned_carts
+        SET user_id = COALESCE(?, user_id), email = CASE WHEN ? != '' THEN ? ELSE email END,
+          cart_json = ?, updated_at = ?, reminded_at = NULL, completed_at = NULL
+        WHERE id = ?
+      `).run(request.user?.id ?? null, email, email, JSON.stringify(items), now, existing.id)
+    } else {
+      await database.prepare('INSERT INTO abandoned_carts (recovery_token, user_id, email, cart_json, updated_at) VALUES (?, ?, ?, ?, ?)').run(token, request.user?.id ?? null, email, JSON.stringify(items), now)
+    }
+    response.json({ token })
+  } catch (error) {
+    response.status(400).json({ error: error.message })
+  }
+})
+
+app.get('/api/cart-sessions/:token', limitAuthAttempts, async (request, response) => {
+  const token = String(request.params.token).trim().toLowerCase()
+  if (!cartSessionTokenPattern.test(token)) return response.status(400).json({ error: 'Enlace de recuperación inválido.' })
+  const cutoff = Date.now() - abandonedCartRecoveryDays * 24 * 60 * 60 * 1000
+  const cart = (await database.prepare('SELECT id, cart_json AS cartJson FROM abandoned_carts WHERE recovery_token = ? AND updated_at >= ?').get(token, cutoff))
+  if (!cart) return response.status(404).json({ error: 'La bolsa ya no está disponible. Puedes agregar de nuevo tus productos.' })
+  let items
+  try { items = parseCartItems(JSON.parse(cart.cartJson)) } catch { return response.status(410).json({ error: 'No pudimos recuperar esta bolsa.' }) }
+  await database.prepare('UPDATE abandoned_carts SET completed_at = ? WHERE id = ?').run(Date.now(), cart.id)
+  response.json({ items })
+})
+
 app.post('/api/gift-cards/validate', limitAuthAttempts, async (request, response) => {
   const code = typeof request.body?.code === 'string' ? request.body.code.trim() : ''
-  const card = code ? (await database.prepare('SELECT code, balance_ars AS balanceArs FROM gift_cards WHERE code = ?').get(code)) : null
+  const card = code ? (await database.prepare(`
+    SELECT g.code, g.balance_ars AS balanceArs, a.user_id AS ownerUserId
+    FROM gift_cards g LEFT JOIN gift_card_accounts a ON a.gift_card_id = g.id
+    WHERE g.code = ?
+  `).get(code)) : null
   if (!card || card.balanceArs <= 0) return response.status(400).json({ error: 'La tarjeta de regalo no es válida o no tiene saldo.' })
-  response.json(card)
+  if (card.ownerUserId && (!request.user || Number(card.ownerUserId) !== Number(request.user.id))) return response.status(403).json({ error: 'Esta tarjeta está vinculada a otra cuenta. Inicia sesión con su titular.' })
+  response.json({ code: card.code, balanceArs: card.balanceArs })
 })
 
 app.get('/api/admin/gift-cards', requireAdmin, async (_request, response) => {
   response.json({ giftCards: (await database.prepare('SELECT g.id, g.code, g.initial_ars AS initialArs, g.balance_ars AS balanceArs, g.created_at AS createdAt, o.reference AS orderReference FROM gift_cards g LEFT JOIN orders o ON o.id = g.order_id ORDER BY g.id DESC').all()) })
+})
+
+const giftCardCode = () => {
+  const hex = randomBytes(6).toString('hex').toUpperCase()
+  return `GC-${hex.slice(0, 4)}-${hex.slice(4, 8)}-${hex.slice(8)}`
+}
+
+const accountGiftCards = (userId) => database.prepare(`
+  SELECT g.id, g.code, g.initial_ars AS initialArs, g.balance_ars AS balanceArs, g.created_at AS createdAt, o.reference AS orderReference
+  FROM gift_card_accounts a
+  JOIN gift_cards g ON g.id = a.gift_card_id
+  LEFT JOIN orders o ON o.id = g.order_id
+  WHERE a.user_id = ?
+  ORDER BY g.id DESC
+`).all(userId)
+
+app.post('/api/admin/gift-cards', requireAdmin, async (request, response) => {
+  const amount = Number(request.body?.amount)
+  const quantity = Number(request.body?.quantity ?? 1)
+  if (!Number.isSafeInteger(amount) || amount < giftCardMinimumArs || amount > giftCardMaximumArs) return response.status(400).json({ error: `El monto debe estar entre $${giftCardMinimumArs.toLocaleString('es-AR')} y $${giftCardMaximumArs.toLocaleString('es-AR')}.` })
+  if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > 100) return response.status(400).json({ error: 'La cantidad debe estar entre 1 y 100.' })
+  const generated = await database.transaction(async () => {
+    const cards = []
+    for (let index = 0; index < quantity; index += 1) {
+      const insert = database.prepare('INSERT INTO gift_cards (code, initial_ars, balance_ars) VALUES (?, ?, ?)')
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        const code = giftCardCode()
+        try {
+          const result = await insert.run(code, amount, amount)
+          cards.push({ id: Number(result.lastInsertRowid), code, initialArs: amount, balanceArs: amount })
+          break
+        } catch (error) {
+          if (error.code !== 'ER_DUP_ENTRY' || attempt === 4) throw error
+        }
+      }
+    }
+    return cards
+  })
+  response.status(201).json({
+    generated,
+    giftCards: (await database.prepare('SELECT g.id, g.code, g.initial_ars AS initialArs, g.balance_ars AS balanceArs, g.created_at AS createdAt, o.reference AS orderReference FROM gift_cards g LEFT JOIN orders o ON o.id = g.order_id ORDER BY g.id DESC').all()),
+  })
+})
+
+app.get('/api/account/gift-cards', requireAuth, async (request, response) => {
+  response.json({ giftCards: (await accountGiftCards(request.user.id)) })
+})
+
+app.post('/api/account/gift-cards', requireAuth, limitAuthAttempts, async (request, response) => {
+  const code = typeof request.body?.code === 'string' ? request.body.code.trim().toUpperCase() : ''
+  try {
+    const card = await database.transaction(async () => {
+      const found = (await database.prepare('SELECT g.id, g.code, g.initial_ars AS initialArs, g.balance_ars AS balanceArs, a.user_id AS ownerUserId FROM gift_cards g LEFT JOIN gift_card_accounts a ON a.gift_card_id = g.id WHERE g.code = ? FOR UPDATE').get(code))
+      if (!found || found.balanceArs <= 0) throw new Error('La tarjeta de regalo no es válida o no tiene saldo.')
+      if (found.ownerUserId && Number(found.ownerUserId) !== Number(request.user.id)) throw new Error('Esta tarjeta ya está vinculada a otra cuenta.')
+      if (!found.ownerUserId) await database.prepare('INSERT INTO gift_card_accounts (gift_card_id, user_id) VALUES (?, ?)').run(found.id, request.user.id)
+      return { id: found.id, code: found.code, initialArs: found.initialArs, balanceArs: found.balanceArs }
+    })
+    response.json({ card, giftCards: (await accountGiftCards(request.user.id)) })
+  } catch (error) {
+    response.status(400).json({ error: error.message })
+  }
 })
 
 // Pedidos cubiertos por descuentos o tarjetas de regalo: no hay nada que cobrar.
@@ -1688,10 +1945,12 @@ app.post('/api/payments/create-preference', resolveCheckoutUser, async (request,
     }
     const preferenceBody = {
       items,
-      payer: {
-        email: request.user.email,
-        name: request.user.name,
-      },
+      ...(!mercadoPagoIsTestMode ? {
+        payer: {
+          email: request.user.email,
+          name: request.user.name,
+        },
+      } : {}),
       external_reference: order.order.reference,
       ...(/^https:\/\//i.test(baseUrl) ? { auto_return: 'approved' } : {}),
       back_urls: {
@@ -1989,6 +2248,8 @@ if (isProduction) {
 await new Promise((resolve) => app.listen(port, '0.0.0.0', resolve))
 console.log(`UnFocus API listening on http://localhost:${port}`)
 console.log('MySQL database connected.')
+void sendAbandonedCartEmails().catch((error) => console.error('Could not process abandoned carts:', error.message))
+setInterval(() => { void sendAbandonedCartEmails().catch((error) => console.error('Could not process abandoned carts:', error.message)) }, 60 * 60 * 1000).unref()
 if (!process.env.ADMIN_EMAIL || !process.env.ADMIN_PASSWORD) console.log('No admin bootstrap configured. Set ADMIN_EMAIL and ADMIN_PASSWORD in .env to create/promote an administrator.')
 const initialShipping = await loadShippingIntegrations()
 if (initialShipping.correoArgentinoConfig.missing.length) console.log(`Correo Argentino desactivado. Faltan datos: ${initialShipping.correoArgentinoConfig.missing.join(', ')}`)

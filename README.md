@@ -41,13 +41,15 @@ El costo de envío, el umbral de envío gratis, la dirección de retiro y los da
 
 ### Emails
 
-Se envían por SMTP (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_SECURE`, `CONTACT_FROM_EMAIL`): pago recibido, pedido despachado, pedido cancelado, recuperación de contraseña y formulario de contacto. Sin SMTP configurado no se envía nada y la app sigue funcionando.
+Se envían por SMTP (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_SECURE`, `CONTACT_FROM_EMAIL`): pago recibido, pedido despachado, pedido cancelado, recuperación de contraseña, formulario de contacto y recordatorios de bolsas abandonadas. Sin SMTP configurado no se envía nada y la app sigue funcionando.
 
 ### Funcionalidades de tienda
 
 - **Expiración de pedidos**: los pedidos en `pending_payment` pasan a cancelados tras `PENDING_ORDER_EXPIRY_DAYS` (3 por defecto) y devuelven stock, cupón y saldo de tarjeta.
 - **Webhook seguro**: se valida la cabecera `x-signature` con `MP_WEBHOOK_SECRET` (clave secreta de Webhooks en el panel de Mercado Pago).
 - **Cuotas y medios de pago**: los gestiona Mercado Pago. La transferencia bancaria se configura en el admin (titular, banco, CBU, alias) y el checkout muestra los pasos.
+- **Entrega estimada**: el checkout calcula un rango en días hábiles según retiro o provincia y lo muestra antes del pago.
+- **Bolsas recuperables**: la bolsa se conserva en el navegador y, cuando existe un correo, se guarda temporalmente. Tras `ABANDONED_CART_DELAY_HOURS` (24 por defecto) se envía un enlace privado para restaurarla; se descarta al comprar o vence en 30 días.
 - **Stock**: cancelar un pedido desde el admin restaura stock (y cupón/saldo de tarjeta); reactivarlo lo vuelve a descontar.
 - **Emails**: bienvenida, pedido creado, pago confirmado, envío; baja de newsletter con enlace.
 - **Aviso de reposición**: el cliente puede pedir un aviso por talla sin iniciar sesión; al cargar stock en el admin, se envía un email a las personas suscritas (requiere SMTP).
@@ -62,7 +64,7 @@ Se envían por SMTP (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SM
 - **Preguntas frecuentes**: página `?legal=faq` con las dudas más comunes.
 - **Compra como invitado**: sin cuenta, con nombre, email y teléfono; si el email ya tiene cuenta se pide iniciar sesión. Al registrarse con ese email se heredan los pedidos.
 - **Cupones**: porcentaje o monto fijo, mínimo de compra, usos máximos y vencimiento; se administran en el panel admin. No aplican a tarjetas de regalo.
-- **Tarjeta de regalo**: producto digital de 30.000 a 1.000.000 ARS (montos predefinidos o libre). Al confirmarse el pago se envía por email un código `GC-XXXX-XXXX-XXXX`, canjeable (parcial o total) en el checkout. El admin ve las tarjetas emitidas y su saldo.
+- **Tarjeta de regalo**: producto digital de 30.000 a 1.000.000 ARS (montos predefinidos o libre). Al confirmarse el pago se envía por email un código `GC-XXXX-XXXX-XXXX`, canjeable (parcial o total) en el checkout. El admin puede emitir códigos manualmente, consultar su saldo y los clientes pueden vincularlos a su cuenta; una vez vinculada, solo su titular puede usarla.
 - **Descuentos por producto**: el admin define un descuento porcentual (1-90 %) o en pesos sobre el precio original, que nunca se modifica. Se muestra el precio tachado, el final y la etiqueta -X %; el servidor cobra siempre el precio con descuento.
 - **Accesibilidad (WCAG 2.2 AA)**: enlace "Saltar al contenido", contraste de texto >= 4,5:1, objetivos t
 á
