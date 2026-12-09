@@ -12,12 +12,18 @@ import { parseShippingSettings, shippingSettingsFields, shippingSettingsFromRows
 import { parseProvinceRates, provinceRatesKey, provinces, publicProvinceCosts } from './provinceRates.mjs'
 import { paymentAttemptUpsertSql } from './paymentAttemptSql.mjs'
 import { buildLlmsTxt, buildMarkdownPage, buildMcpServerCard, buildHomepageJsonLd, buildRobotsTxt, buildSitemapXml, injectAgentContent, injectImagePreload, injectProductMeta, injectSiteMeta, renderAgentContent } from './seo.mjs'
+import { createPasswordResetAttemptLimiter, createPasswordResetCode, hashPasswordResetCode, isValidPasswordResetToken } from './passwordReset.mjs'
 
 const serverDirectory = path.dirname(fileURLToPath(import.meta.url))
 const projectDirectory = path.resolve(serverDirectory, '..')
 const port = Number(process.env.PORT || 3001)
 const isProduction = process.env.NODE_ENV === 'production'
 const secureCookies = process.env.COOKIE_SECURE === 'true' || (isProduction && process.env.COOKIE_SECURE !== 'false')
+const configuredPasswordResetHmacSecret = process.env.PASSWORD_RESET_HMAC_SECRET?.trim()
+if (isProduction && (!configuredPasswordResetHmacSecret || Buffer.byteLength(configuredPasswordResetHmacSecret) < 32)) {
+  throw new Error('PASSWORD_RESET_HMAC_SECRET es obligatorio en producción y debe tener al menos 32 bytes.')
+}
+const passwordResetHmacSecret = configuredPasswordResetHmacSecret || randomBytes(32).toString('hex')
 const mercadoPagoAccessToken = process.env.MP_ACCESS_TOKEN?.trim()
 const mercadoPagoClient = mercadoPagoAccessToken ? new MercadoPagoConfig({ accessToken: mercadoPagoAccessToken }) : null
 const mercadoPagoEnvironment = process.env.MP_ENVIRONMENT?.trim().toLowerCase() || (isProduction ? 'production' : 'unconfigured')
@@ -610,6 +616,7 @@ const requireAdmin = (request, response, next) => {
 }
 
 const authAttempts = new Map()
+const allowPasswordResetAttempt = createPasswordResetAttemptLimiter()
 const restockAttempts = new Map()
 const limitAuthAttempts = (request, response, next) => {
   const now = Date.now()
@@ -714,8 +721,8 @@ app.post('/api/auth/request-password-reset', async (request, response) => {
   if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return response.status(400).json({ error: 'Escribe un correo válido.' })
   const user = (await database.prepare('SELECT id FROM users WHERE email = ?').get(email))
   if (user) {
-    const token = randomBytes(32).toString('hex')
-    const tokenHash = sha256(token)
+    const token = createPasswordResetCode()
+    const tokenHash = hashPasswordResetCode(token, passwordResetHmacSecret)
     const expiresAt = Date.now() + 1000 * 60 * 30
     await database.prepare('INSERT INTO password_reset_tokens (user_id, token_hash, expires_at) VALUES (?, ?, ?)').run(user.id, tokenHash, expiresAt)
     const recipient = (await database.prepare('SELECT name FROM users WHERE id = ?').get(user.id))
@@ -733,11 +740,13 @@ app.post('/api/auth/reset-password', async (request, response) => {
   const email = typeof request.body.email === 'string' ? request.body.email.trim().toLowerCase() : ''
   const token = typeof request.body.token === 'string' ? request.body.token.trim() : ''
   const password = typeof request.body.password === 'string' ? request.body.password : ''
+  if (!allowPasswordResetAttempt(request.ip)) return response.status(429).json({ error: 'Demasiados intentos. Espera 10 minutos y vuelve a probar.' })
   if (!email || !token || password.length < 10) return response.status(400).json({ error: 'Faltan datos para restablecer la contraseña.' })
+  if (!/^(?:\d{6}|[a-f0-9]{64})$/i.test(token)) return response.status(400).json({ error: 'El token de acceso no es válido o ya expiró.' })
   const user = (await database.prepare('SELECT id FROM users WHERE email = ?').get(email))
   if (!user) return response.status(400).json({ error: 'No se pudo validar la solicitud.' })
   const reset = (await database.prepare('SELECT * FROM password_reset_tokens WHERE user_id = ? AND expires_at > ? AND used_at IS NULL ORDER BY created_at DESC LIMIT 1').get(user.id, Date.now()))
-  if (!reset || reset.token_hash !== sha256(token)) return response.status(400).json({ error: 'El token de acceso no es válido o ya expiró.' })
+  if (!reset || !isValidPasswordResetToken(token, reset.token_hash, passwordResetHmacSecret)) return response.status(400).json({ error: 'El token de acceso no es válido o ya expiró.' })
   const passwordHash = await hashPassword(password)
   await database.prepare('UPDATE users SET password_hash = ?, is_guest = 0 WHERE id = ?').run(passwordHash, user.id)
   await database.prepare('UPDATE password_reset_tokens SET used_at = ? WHERE id = ?').run(Date.now(), reset.id)
