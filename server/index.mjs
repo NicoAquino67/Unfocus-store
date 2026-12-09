@@ -13,6 +13,7 @@ import { parseProvinceRates, provinceRatesKey, provinces, publicProvinceCosts } 
 import { paymentAttemptUpsertSql } from './paymentAttemptSql.mjs'
 import { buildLlmsTxt, buildMarkdownPage, buildMcpServerCard, buildHomepageJsonLd, buildRobotsTxt, buildSitemapXml, injectAgentContent, injectImagePreload, injectProductMeta, injectSiteMeta, renderAgentContent } from './seo.mjs'
 import { createPasswordResetAttemptLimiter, createPasswordResetCode, hashPasswordResetCode, isValidPasswordResetToken } from './passwordReset.mjs'
+import { createEmailMessage, productEmailItem } from './emailPreviews.mjs'
 
 const serverDirectory = path.dirname(fileURLToPath(import.meta.url))
 const projectDirectory = path.resolve(serverDirectory, '..')
@@ -190,12 +191,12 @@ const getMailTransporter = () => {
   return mailTransporter
 }
 
-const sendMail = async ({ to, subject, text, replyTo, fromName = 'UnFocus' }) => {
+const sendMail = async ({ to, subject, text, replyTo, fromName = 'UnFocus', template }) => {
   const transporter = getMailTransporter()
   const fromEmail = process.env.CONTACT_FROM_EMAIL?.trim() || process.env.SMTP_USER?.trim()
   if (!transporter || !fromEmail || !to) return false
   try {
-    await transporter.sendMail({ from: { name: fromName, address: fromEmail }, to, subject, text, ...(replyTo ? { replyTo } : {}) })
+    await transporter.sendMail(createEmailMessage({ fromName, fromEmail, to, subject, text, replyTo, template, baseUrl: publicBaseUrl }))
     return true
   } catch (error) {
     console.error('Email delivery failed:', error.message)
@@ -230,7 +231,7 @@ const sendAbandonedCartEmails = async () => {
       continue
     }
     const ids = [...new Set(items.map((item) => Number(item.productId)).filter(Number.isSafeInteger))]
-    const products = ids.length ? (await database.prepare(`SELECT id, name, stock_by_size, is_gift_card FROM products WHERE id IN (${ids.map(() => '?').join(', ')})`).all(...ids)) : []
+    const products = ids.length ? (await database.prepare(`SELECT id, name, slug, front_image, stock_by_size, is_gift_card FROM products WHERE id IN (${ids.map(() => '?').join(', ')})`).all(...ids)) : []
     const available = items.filter((item) => {
       const product = products.find((candidate) => Number(candidate.id) === Number(item.productId))
       if (!product) return false
@@ -246,10 +247,21 @@ const sendAbandonedCartEmails = async () => {
       return `- ${item.quantity} × ${product.name}${product.is_gift_card ? ' (tarjeta de regalo)' : ` · talle ${item.size}`}`
     }).join('\n')
     const recoveryUrl = `${publicBaseUrl.replace(/\/+$/, '')}/?recuperar=${cart.recovery_token}`
+    const emailItems = available.map((item) => {
+      const product = products.find((candidate) => Number(candidate.id) === Number(item.productId))
+      return productEmailItem({
+        name: product.name,
+        details: `Cantidad: ${item.quantity}${product.is_gift_card ? ' · tarjeta de regalo' : ` · Talle ${item.size}`}`,
+        slug: product.slug,
+        imagePath: product.front_image,
+        productId: product.id,
+      }, publicBaseUrl)
+    })
     const sent = await sendMail({
       to: cart.email,
       subject: 'Tu selección de UnFocus todavía te espera',
       text: `Hola,\n\nGuardamos estas prendas en tu bolsa:\n\n${summary}\n\nRetoma tu compra y revisa la disponibilidad actual aquí:\n${recoveryUrl}\n\nEl enlace vence en ${abandonedCartRecoveryDays} días.\n\nEquipo UnFocus`,
+      template: { kind: 'cart', data: { items: emailItems, recoveryUrl, recoveryDays: abandonedCartRecoveryDays } },
       replyTo: storeSettings.email || undefined,
     })
     if (sent) await database.prepare('UPDATE abandoned_carts SET reminded_at = ? WHERE id = ? AND completed_at IS NULL').run(Date.now(), cart.id)
@@ -257,8 +269,9 @@ const sendAbandonedCartEmails = async () => {
 }
 
 const notifyRestockedCustomers = async (productId, productName, stockBySize) => {
-  const productSlug = (await database.prepare('SELECT slug FROM products WHERE id = ?').get(productId))?.slug
-  const productUrl = `${publicBaseUrl.replace(/\/+$/, '')}/?producto=${encodeURIComponent(productSlug ?? '')}`
+  const product = (await database.prepare('SELECT slug, front_image FROM products WHERE id = ?').get(productId))
+  if (!product) throw new Error('No se encontró el producto para avisar de su reposición.')
+  const productUrl = `${publicBaseUrl.replace(/\/+$/, '')}/?producto=${encodeURIComponent(product.slug)}`
   for (const [size, quantity] of Object.entries(stockBySize)) {
     if (Number(quantity) <= 0) continue
     const subscriptions = (await database.prepare('SELECT id, email FROM restock_subscriptions WHERE product_id = ? AND size = ?').all(productId, size))
@@ -267,6 +280,10 @@ const notifyRestockedCustomers = async (productId, productName, stockBySize) => 
         to: subscription.email,
         subject: `${productName} volvió a tener stock`,
         text: `¡Buenas noticias! ${productName}, talle ${size}, volvió a estar disponible.\n\nVisita la tienda para ver la prenda: ${productUrl}`,
+        template: { kind: 'restock', data: {
+          product: productName, size, productUrl,
+          item: productEmailItem({ name: productName, details: `Talle ${size}`, slug: product.slug, imagePath: product.front_image, productId }, publicBaseUrl),
+        } },
       })
       if (sent) await database.prepare('DELETE FROM restock_subscriptions WHERE id = ?').run(subscription.id)
       else console.warn('Restock notification email could not be delivered; subscription retained.', { productId, size })
@@ -290,23 +307,34 @@ const giftCardLines = async (orderId) => {
 const sendOrderEmail = async (orderId, kind) => {
   const order = (await database.prepare('SELECT o.*, u.name AS user_name, u.email AS user_email FROM orders o JOIN users u ON u.id = o.user_id WHERE o.id = ?').get(orderId))
   if (!order) return false
-  const items = (await database.prepare('SELECT oi.product_name, oi.size, oi.quantity, oi.unit_price_ars, COALESCE(p.is_gift_card, 0) AS is_gift_card FROM order_items oi LEFT JOIN products p ON p.id = oi.product_id WHERE oi.order_id = ?').all(orderId))
+  const items = (await database.prepare('SELECT oi.product_name, oi.image_url, oi.size, oi.quantity, oi.unit_price_ars, p.id AS product_id, p.slug AS current_slug, COALESCE(p.is_gift_card, 0) AS is_gift_card FROM order_items oi LEFT JOIN products p ON p.id = oi.product_id WHERE oi.order_id = ?').all(orderId))
   const itemLines = items.map((item) => `- ${item.quantity} × ${item.product_name} (${item.is_gift_card ? 'tarjeta' : `talle ${item.size}`}): ${formatArs(item.unit_price_ars * item.quantity)}`).join('\n')
+  const emailItems = items.map((item) => productEmailItem({
+    name: item.product_name,
+    details: `Cantidad: ${item.quantity} · ${item.is_gift_card ? 'Tarjeta de regalo' : `Talle ${item.size}`} · ${formatArs(item.unit_price_ars * item.quantity)}`,
+    slug: item.current_slug, imagePath: item.image_url, productId: item.product_id,
+  }, publicBaseUrl))
   const totals = `${order.discount_ars ? `Descuento (${order.coupon_code}): -${formatArs(order.discount_ars)}\n` : ''}${order.gift_card_ars ? `Pagado con tarjeta de regalo: -${formatArs(order.gift_card_ars)}\n` : ''}Envío: ${order.shipping_cost_ars ? formatArs(order.shipping_cost_ars) : 'Sin cargo'}\nTotal: ${formatArs(order.total_ars)}`
   const greeting = `Hola ${order.user_name.split(' ')[0]},`
   const signature = '\nEquipo UnFocus\nBusca claridad. Abraza tu esencia.'
   let subject
   let body
+  let bodyBeforeItems
+  let bodyAfterItems
   if (kind === 'created') {
     subject = `Registramos tu pedido ${order.reference}`
     const transfer = order.payment_method === 'transfer' ? transferDetails() : null
     const transferLines = transfer
       ? `Paga por transferencia por ${formatArs(order.total_ars)}:\nTitular: ${transfer.holder}\n${transfer.bank ? `Banco: ${transfer.bank}\n` : ''}${transfer.cbu ? `CBU/CVU: ${transfer.cbu}\n` : ''}${transfer.alias ? `Alias: ${transfer.alias}\n` : ''}${transfer.taxId ? `CUIT/CUIL: ${transfer.taxId}\n` : ''}Indica ${order.reference} como concepto y envíanos el comprobante respondiendo este correo.`
       : 'Puedes retomar el pago desde tu cuenta.'
-    body = `${greeting}\n\nRegistramos tu pedido ${order.reference}. Está pendiente de pago${order.status === 'pending_payment' ? ` y se cancelará automáticamente si no se completa en ${pendingOrderExpiryDays} días` : ''}.\n\n${itemLines}\n${totals}\n\n${shippingSummary(order)}\n\n${transferLines}`
+    bodyBeforeItems = `${greeting}\n\nRegistramos tu pedido ${order.reference}. Está pendiente de pago${order.status === 'pending_payment' ? ` y se cancelará automáticamente si no se completa en ${pendingOrderExpiryDays} días` : ''}.`
+    bodyAfterItems = `${totals}\n\n${shippingSummary(order)}\n\n${transferLines}`
+    body = `${bodyBeforeItems}\n\n${itemLines}\n${bodyAfterItems}`
   } else if (kind === 'paid') {
     subject = `Recibimos tu pago · Pedido ${order.reference}`
-    body = `${greeting}\n\nConfirmamos el pago de tu pedido ${order.reference}.\n\n${itemLines}\n${totals}\n\n${shippingSummary(order)}\n\n${(await giftCardLines(orderId))}Te avisaremos por correo cuando lo despachemos.`
+    bodyBeforeItems = `${greeting}\n\nConfirmamos el pago de tu pedido ${order.reference}.`
+    bodyAfterItems = `${totals}\n\n${shippingSummary(order)}\n\n${(await giftCardLines(orderId))}Te avisaremos por correo cuando lo despachemos.`
+    body = `${bodyBeforeItems}\n\n${itemLines}\n${bodyAfterItems}`
   } else if (kind === 'shipped') {
     subject = `Tu pedido ${order.reference} ya fue despachado`
     const tracking = [order.carrier && `Transporte: ${order.carrier}`, order.tracking_code && `Código de seguimiento: ${order.tracking_code}`, order.tracking_url && `Seguimiento: ${order.tracking_url}`].filter(Boolean).join('\n')
@@ -317,7 +345,11 @@ const sendOrderEmail = async (orderId, kind) => {
   } else {
     return false
   }
-  return sendMail({ to: order.user_email, subject, text: `${body}\n${signature}`, replyTo: storeSettings.email || undefined })
+  return sendMail({
+    to: order.user_email, subject, text: `${body}\n${signature}`,
+    template: { kind: 'order', data: { status: kind, bodyText: body, bodyBeforeItems, bodyAfterItems, items: emailItems, trackingUrl: order.tracking_url } },
+    replyTo: storeSettings.email || undefined,
+  })
 }
 
 const publicUser = (user) => ({
@@ -730,6 +762,7 @@ app.post('/api/auth/request-password-reset', async (request, response) => {
       to: email,
       subject: 'Restablece tu contraseña de UnFocus',
       text: `Hola ${recipient.name.split(' ')[0]},\n\nRecibimos una solicitud para restablecer tu contraseña. Copia este código en la pantalla de recuperación:\n\n${token}\n\nEl código vence en 30 minutos. Si no fuiste tú, ignora este correo.\n\nEquipo UnFocus`,
+      template: { kind: 'reset', data: { name: recipient.name.split(' ')[0], code: token } },
     })
     if (!sent && !isProduction) console.info('Password reset token created for user id', user.id, '(SMTP not configured)')
   }
@@ -774,6 +807,7 @@ app.post('/api/auth/register', limitAuthAttempts, async (request, response) => {
       to: email,
       subject: '¡Bienvenido/a a UnFocus!',
       text: `Hola ${name.split(' ')[0]},\n\nTu cuenta en UnFocus ya está lista. Desde ella puedes seguir tus pedidos, guardar favoritos y retomar pagos pendientes.\n\nEquipo UnFocus\nBusca claridad. Abraza tu esencia.`,
+      template: { kind: 'welcome', data: { name: name.split(' ')[0], accountUrl: `${publicBaseUrl.replace(/\/+$/, '')}/?cuenta=1` } },
       replyTo: storeSettings.email || undefined,
     })
     return (await createUserSession(request, response, user))
