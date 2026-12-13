@@ -764,7 +764,7 @@ function ProductAdmin({ products, onSave, onDelete, onClose }: ProductAdminProps
             {contactMessages.length ? <div className="admin-contact-list">
               {contactMessages.map((message) => (
                 <details className={`admin-contact-message${message.isRead ? '' : ' is-unread'}`} key={message.id}>
-                  <summary><span><strong>{message.subject}</strong><small>{message.name} · {message.email}</small></span><time dateTime={message.createdAt}>{new Date(`${message.createdAt.replace(' ', 'T')}Z`).toLocaleDateString('es-AR')}</time></summary>
+                  <summary><span><strong>{message.subject}</strong><small>{message.subject.startsWith('Botón de arrepentimiento · Pedido ') ? `AR-${message.id} · ` : ''}{message.name} · {message.email}</small></span><time dateTime={message.createdAt}>{new Date(`${message.createdAt.replace(' ', 'T')}Z`).toLocaleDateString('es-AR')}</time></summary>
                   <div className="admin-contact-message__body"><p>{message.message}</p><span className={message.emailSent ? 'is-email-sent' : 'is-email-pending'}>{message.emailSent ? 'Email enviado' : 'Email pendiente'}</span>{!message.isRead && <button type="button" onClick={() => { void markContactMessageRead(message.id) }}><Check size={14} aria-hidden="true" /> Marcar leído</button>}</div>
                 </details>
               ))}

@@ -11,6 +11,8 @@ import { CorreoArgentinoError, buildOrderPayload, createCorreoArgentinoClient, r
 import { parseShippingSettings, shippingSettingsFields, shippingSettingsFromRows, shippingSettingsEnvironment, shippingSettingsPrefix } from './shippingSettings.mjs'
 import { parseProvinceRates, provinceRatesKey, provinces, publicProvinceCosts } from './provinceRates.mjs'
 import { paymentAttemptUpsertSql } from './paymentAttemptSql.mjs'
+import { createRegretRequestHandler } from './regretRequest.mjs'
+import { readDataFiscalConfig } from './dataFiscal.mjs'
 import { buildLlmsTxt, buildMarkdownPage, buildMcpServerCard, buildHomepageJsonLd, buildRobotsTxt, buildSitemapXml, injectAgentContent, injectImagePreload, injectProductMeta, injectSiteMeta, renderAgentContent } from './seo.mjs'
 import { createPasswordResetAttemptLimiter, createPasswordResetCode, hashPasswordResetCode, isValidPasswordResetToken } from './passwordReset.mjs'
 import { createEmailMessage, productEmailItem } from './emailPreviews.mjs'
@@ -30,6 +32,7 @@ const mercadoPagoClient = mercadoPagoAccessToken ? new MercadoPagoConfig({ acces
 const mercadoPagoEnvironment = process.env.MP_ENVIRONMENT?.trim().toLowerCase() || (isProduction ? 'production' : 'unconfigured')
 const mercadoPagoIsTestMode = mercadoPagoEnvironment === 'test'
 const publicBaseUrl = process.env.PUBLIC_BASE_URL || (isProduction ? 'https://localhost' : 'http://localhost:5173')
+const dataFiscal = readDataFiscalConfig()
 const configuredSameAs = (process.env.PUBLIC_SAME_AS || '').split(',').map((url) => url.trim()).filter(Boolean)
 const publicSameAs = configuredSameAs.length ? configuredSameAs : ['https://www.instagram.com/unfocus.shop/']
 if (publicSameAs.some((url) => !/^https:\/\/\S+$/i.test(url))) throw new Error('PUBLIC_SAME_AS debe contener URLs HTTPS separadas por comas.')
@@ -696,13 +699,14 @@ app.use('/api/payments', (request, response, next) => applyRateLimit(request, re
 app.use('/api/orders', (request, response, next) => applyRateLimit(request, response, next, 10, 60_000))
 app.use('/api/newsletter', (request, response, next) => applyRateLimit(request, response, next, 20, 60_000))
 app.use('/api/contact', (request, response, next) => applyRateLimit(request, response, next, 5, 60_000))
+app.use('/api/regret-requests', (request, response, next) => applyRateLimit(request, response, next, 5, 60_000))
 
 const transferDetails = () => {
   const { transferHolder: holder, transferBank: bank, transferCbu: cbu, transferAlias: alias, transferTaxId: taxId } = storeSettings
   return holder && (cbu || alias) ? { holder, bank, cbu, alias, taxId } : null
 }
 
-const publicStoreContact = () => ({ legalName: storeSettings.legalName, taxId: storeSettings.taxId, address: storeSettings.address, email: storeSettings.email, phone: storeSettings.phone })
+const publicStoreContact = () => ({ legalName: storeSettings.legalName, taxId: storeSettings.taxId, address: storeSettings.address, email: storeSettings.email, phone: storeSettings.phone, dataFiscal })
 
 const publicStoreConfig = (provinceRates) => ({
   shipping: { costArs: storeSettings.shippingCostArs, freeThresholdArs: storeSettings.freeShippingThresholdArs, pickupAddress: storeSettings.pickupAddress, provinceCostsArs: publicProvinceCosts(provinceRates) },
@@ -1641,6 +1645,7 @@ app.post('/api/contact', async (request, response) => {
     replyTo: email,
     fromName: 'UnFocus · Contacto',
   })
+
   if (emailSent) await database.prepare('UPDATE contact_messages SET email_sent = 1 WHERE id = ?').run(messageId)
 
   response.status(201).json({
@@ -1651,6 +1656,12 @@ app.post('/api/contact', async (request, response) => {
       : 'Recibimos tu mensaje y quedó disponible para el equipo. El envío de email está pendiente de configuración.',
   })
 })
+
+app.post('/api/regret-requests', createRegretRequestHandler({
+  database,
+  sendMail,
+  contactEmail: () => process.env.CONTACT_TO_EMAIL?.trim() || process.env.ADMIN_EMAIL?.trim(),
+}))
 
 app.get('/api/admin/newsletter', requireAdmin, async (_request, response) => {
   const subscribers = (await database.prepare('SELECT id, email, created_at AS createdAt FROM newsletter_subscribers ORDER BY created_at DESC').all())

@@ -587,3 +587,4 @@
 .checkout-form input:not([type="checkbox"]):not([type="radio"]), .checkout-form select, .checkout-form textarea { font-size: 14px; }
 .cart-item__body h3, .cart-subtotal { font-size: 14px; }
 .cart-item__body strong, .quantity-stepper, .shipping-note { font-size: 12px; }
+.footer-data-fiscal { display: block; max-width: 120px; max-height: 100px; width: auto; height: auto; margin-top: 12px; }

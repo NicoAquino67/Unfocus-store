@@ -175,7 +175,7 @@ export type StoreConfig = {
   exchangeUpdatedAt: string | null
   shipping: { costArs: number; freeThresholdArs: number; pickupAddress: string; provinceCostsArs: Record<string, number> }
   transfer: TransferDetails | null
-  store: { legalName: string; taxId: string; address: string; email: string; phone: string }
+  store: { legalName: string; taxId: string; address: string; email: string; phone: string; dataFiscal: { link: string; image: string } | null }
 }
 
 export async function apiRequest<T>(path: string, options: RequestInit = {}): Promise<T> {

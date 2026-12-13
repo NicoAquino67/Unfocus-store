@@ -214,7 +214,7 @@ function ProductDetail({ product, relatedProducts, relatedTitle, selectedSize, s
           <p className="eyebrow">UnFocus · Diseño original</p>
           <h1 id="product-detail-title">{product.name}</h1>
           <p className="product-detail__price"><PriceTag product={product} currency={currency} usdArsRate={usdArsRate} /></p>
-          <p className="product-detail__tax-note">IVA incluido</p>
+          <p className="product-detail__tax-note">Precio final en pesos argentinos</p>
           <p className="product-detail__description">{product.description}</p>
           <div className="product-detail__story"><h2>Sobre el diseño</h2><p>{product.designDescription}</p></div>
           {!product.isGiftCard && selectedColor && (
@@ -1509,6 +1509,7 @@ function App() {
         <div className="footer-group footer-business">
           <h2>Datos del comercio</h2>
           {storeConfig?.store.legalName && <p>{storeConfig.store.legalName}{storeConfig.store.taxId ? <><br />CUIT {storeConfig.store.taxId}</> : null}{storeConfig.store.address ? <><br />{storeConfig.store.address}</> : null}</p>}
+          {storeConfig?.store.dataFiscal && <a href={storeConfig.store.dataFiscal.link} target="_blank" rel="noopener noreferrer" aria-label="Consultar Data Fiscal en ARCA"><img src={storeConfig.store.dataFiscal.image} alt="Data Fiscal" className="footer-data-fiscal" /></a>}
         </div>
         <div className="footer-bottom"><span>© 2026 UnFocus</span>{storeConfig?.store.email && <a href={`mailto:${storeConfig.store.email}`}>{storeConfig.store.email}</a>}</div>
       </footer>

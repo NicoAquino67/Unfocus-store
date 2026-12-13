@@ -57,42 +57,50 @@ test('checkout conserva el stock y lo restituye al cancelar', { timeout: 30000, 
     TEST_PAYMENT_FIXTURE: paymentFixture,
     MP_ACCESS_TOKEN: 'test-token-not-used-with-real-service',
     MP_ENVIRONMENT: 'test',
+    PASSWORD_RESET_HMAC_SECRET: 'integration-test-secret-not-for-production',
     UPLOAD_DIR: path.join(directory, 'uploads'),
     ADMIN_EMAIL: email,
     ADMIN_PASSWORD: password,
     CORREO_ARGENTINO_API_KEY: 'test-api-key',
     CORREO_ARGENTINO_AGREEMENT: 'test-agreement',
   }
-  const child = spawn(process.execPath, ['--import', pathToFileURL(path.join(project, 'server', 'test-fixtures', 'mock-payments.mjs')).href, 'server/index.mjs'], {
-    cwd: project,
-    env: testEnv,
-    stdio: ['ignore', 'pipe', 'pipe'],
-  })
+  let child
   let output = ''
-  child.stdout.on('data', (data) => { output += data })
-  child.stderr.on('data', (data) => { output += data })
-  t.after(async () => {
+  async function stopServer() {
     if (child.exitCode === null && child.signalCode === null) {
       const exited = new Promise((resolve) => child.once('exit', resolve))
       child.kill()
       await exited
     }
+  }
+  async function startServer() {
+    child = spawn(process.execPath, ['--import', pathToFileURL(path.join(project, 'server', 'test-fixtures', 'mock-payments.mjs')).href, 'server/index.mjs'], {
+      cwd: project,
+      env: testEnv,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    child.stdout.on('data', (data) => { output += data })
+    child.stderr.on('data', (data) => { output += data })
+    let ready = false
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      if (child.exitCode !== null) throw new Error(`El servidor terminó al iniciar: ${output}`)
+      try {
+        const response = await fetch(`${base}/api/health`)
+        if (response.ok) {
+          ready = true
+          break
+        }
+      } catch {
+        await delay(100)
+      }
+    }
+    assert.ok(ready, `El servidor no inició: ${output}`)
+  }
+  t.after(async () => {
+    if (child) await stopServer()
     await rm(directory, { recursive: true, force: true })
   })
-  let ready = false
-  for (let attempt = 0; attempt < 100; attempt += 1) {
-    if (child.exitCode !== null) throw new Error(`El servidor terminó al iniciar: ${output}`)
-    try {
-      const response = await fetch(`${base}/api/health`)
-      if (response.ok) {
-        ready = true
-        break
-      }
-    } catch {
-      await delay(100)
-    }
-  }
-  assert.ok(ready, `El servidor no inició: ${output}`)
+  await startServer()
 
   await t.test('sirve las páginas HTML y Markdown en modo producción', async (productionTest) => {
     try {
@@ -152,12 +160,28 @@ test('checkout conserva el stock y lo restituye al cancelar', { timeout: 30000, 
       headers: { ...(body ? { 'content-type': 'application/json' } : {}), ...(cookie ? { cookie } : {}) },
       ...(body ? { body: JSON.stringify(body) } : {}),
     })
-    return { status: response.status, body: await response.json(), cookie: response.headers.get('set-cookie')?.split(';')[0] }
+    const text = await response.text()
+    let parsedBody
+    try {
+      parsedBody = JSON.parse(text)
+    } catch {
+      throw new Error(`${method} ${url} devolvió HTTP ${response.status} sin JSON: ${text.slice(0, 500)}`)
+    }
+    return { status: response.status, body: parsedBody, cookie: response.headers.get('set-cookie')?.split(';')[0] }
   }
 
   const login = await request('/api/auth/login', { method: 'POST', body: { email, password } })
   assert.equal(login.status, 200)
   assert.ok(login.cookie)
+  const regret = await request('/api/regret-requests', {
+    method: 'POST',
+    body: { name: 'Cliente de prueba', email: 'cliente@example.test', reference: 'UF-TEST01' },
+  })
+  assert.equal(regret.status, 201)
+  assert.match(regret.body.requestCode, /^AR-\d+$/)
+  assert.equal(regret.body.customerNotified, false)
+  const messages = await request('/api/admin/contact-messages', { cookie: login.cookie })
+  assert.ok(messages.body.messages.some((message) => `AR-${message.id}` === regret.body.requestCode))
   const privateSettings = await request('/api/admin/shipping-settings')
   assert.equal(privateSettings.status, 403)
   const shipping = await request('/api/admin/shipping-settings', { cookie: login.cookie })
@@ -419,6 +443,9 @@ test('checkout conserva el stock y lo restituye al cancelar', { timeout: 30000, 
   const products = await request('/api/products')
   const giftProduct = products.body.products.find((product) => product.isGiftCard)
   assert.ok(giftProduct)
+  // El escenario previo agota los límites por IP; la sesión y los datos permanecen en la base.
+  await stopServer()
+  await startServer()
   const giftOrder = await request('/api/orders', {
     method: 'POST',
     body: {

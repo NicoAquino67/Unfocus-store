@@ -75,6 +75,12 @@ logo con foco atrapado y Escape, nombres accesibles coherentes con el texto visi
 ### Páginas legales
 
 Términos y condiciones, política de privacidad, cambios y devoluciones y botón de arrepentimiento (`?legal=terminos|privacidad|cambios|arrepentimiento`), enlazadas desde el pie. Son textos genéricos que deben ser revisados por un profesional antes de vender. La guía de talles (ficha de producto) usa medidas orientativas definidas en `garmentMeasurements` (`src/App.tsx`): reemplázalas por las reales.
+
+El formulario de arrepentimiento registra la solicitud en **Administrar tienda → Mensajes**, muestra un código `AR-…` e intenta enviar un acuse al cliente y una notificación al equipo. Si el correo falla, muestra el código igualmente y avisa al cliente; el equipo debe consultar el panel y gestionar el acuse manualmente. No hay reintento automático de correo. Configura y prueba SMTP, revisa el panel y cumple los plazos aplicables.
+
+El pie muestra el banner Data Fiscal 960/D proporcionado por el titular. `DATA_FISCAL_LINK` y `DATA_FISCAL_IMAGE_URL` permiten reemplazar juntas sus URLs públicas oficiales; si están vacías, se usa el código incorporado. Deben ser HTTPS de `afip.gob.ar` o `arca.gob.ar`, salvo el enlace oficial `http://qr.afip.gob.ar/` provisto por ARCA; una configuración inválida impide el arranque. La imagen se carga por HTTPS. Sigue las comprobaciones de [`LAUNCH_CHECKLIST.md`](./LAUNCH_CHECKLIST.md). No se acepta HTML arbitrario. Data Fiscal no genera facturas.
+
+El comprobante de la cuenta es interno y no reemplaza una factura fiscal. La facturación automática con ARCA está pendiente de definición; consulta al contador y utiliza entretanto un procedimiento autorizado.
 ## Monedas
 
 ARS es la moneda base de catálogo, administración y pedidos. Si `USD_ARS_RATE` queda vacío, la API consulta la cotización de venta oficial publicada por DolarAPI; la cifra USD es informativa. Se puede fijar una tasa propia en `.env` si la política comercial requiere otra referencia.
@@ -82,6 +88,7 @@ ARS es la moneda base de catálogo, administración y pedidos. Si `USD_ARS_RATE`
 ## Persistencia y despliegue
 
 - MySQL/MariaDB: configurar las variables `DB_*` y preparar el esquema antes de arrancar. La migración opcional desde SQLite se explica en `mysql-migration/README.md` y solo importa productos.
+- Respaldos: usar el mecanismo del proveedor para MySQL/MariaDB y las imágenes persistentes, y probar la restauración en un entorno aislado. `scripts/backup-production.ps1` solo copia SQLite y archivos; no respalda MySQL.
 - Imágenes subidas desde el panel: los archivos se guardan en `uploads/` (o en `UPLOAD_DIR`) y MySQL guarda sus rutas; no se almacenan dentro de la base de datos. En producción, los paths relativos de `UPLOAD_DIR` se guardan bajo `$HOME/unfocus-data/`. Las imágenes de `ident/` son solo de prueba/desarrollo y no se sirven en producción; cargar las fotos reales desde el panel admin después del despliegue.
 - `.env`, la base de datos y las imágenes subidas están excluidos de Git.
 - Para producción, configura `NODE_ENV=production`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, almacenamiento persistente y HTTPS; ejecuta `npm run build` y luego `npm start`.
@@ -100,13 +107,13 @@ Cuando `MP_ACCESS_TOKEN` existe, el checkout crea una preferencia de pago (con e
 - Local: Mercado Pago necesita una URL pública para el webhook. Usa un túnel (por ejemplo `cloudflared tunnel --url http://localhost:3001`) y define `MP_WEBHOOK_URL` con la URL resultante; cambia cada vez que se reinicia el túnel.
 - Producción: no definas `MP_WEBHOOK_URL`; con `NODE_ENV=production` se usa `PUBLIC_BASE_URL/api/payments/webhook`.
 - Un pedido se cancela automáticamente con más de 3 intentos de pago rechazados.
-- Pendiente: verificar la firma `x-signature` de las notificaciones.
+- La firma `x-signature` se comprueba cuando está configurado `MP_WEBHOOK_SECRET`; sin esa variable el servidor acepta notificaciones sin validarla y muestra una advertencia. Verifica su configuración y funcionamiento en producción.
 
 ### Hostinger (Business/Cloud con Node.js Web Apps)
 
 1. Crear el subdominio (ej. `dev.unfocus.shop`) y una Node.js Web App conectada al repositorio de GitHub; elegir Node 22 o superior.
 2. Build command: `npm install && npm run build`. Start command: `npm start`.
-3. Variables en el panel: `NODE_ENV=production`, `PUBLIC_BASE_URL=https://dev.unfocus.shop`, `MP_WEBHOOK_URL=https://dev.unfocus.shop/api/payments/webhook`, `MP_WEBHOOK_SECRET`, `MP_ACCESS_TOKEN` (credenciales de prueba), `ADMIN_EMAIL`, `ADMIN_PASSWORD`, SMTP y datos de la tienda.
+3. Variables en el panel: `NODE_ENV=production`, `PUBLIC_BASE_URL=https://dev.unfocus.shop`, `MP_WEBHOOK_SECRET`, `MP_ACCESS_TOKEN` (credenciales de prueba), `ADMIN_EMAIL`, `ADMIN_PASSWORD`, SMTP y datos de la tienda. En producción, el webhook se construye a partir de `PUBLIC_BASE_URL`.
 4. Configurar `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER` y `DB_PASSWORD` con la base MySQL de Hostinger y preparar el esquema. Las imágenes se guardan fuera del despliegue bajo `$HOME/unfocus-data/uploads/`, o en el path persistente indicado por `UPLOAD_DIR`.
 
 ### Descubrimiento por agentes

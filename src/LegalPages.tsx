@@ -24,17 +24,17 @@ function RegretForm({ store }: { store: StoreConfig['store'] | null }) {
     const data = new FormData(form)
     const reference = String(data.get('reference') ?? '').trim()
     try {
-      const result = await apiRequest<{ message: string }>('/api/contact', {
+      const result = await apiRequest<{ requestCode: string; customerNotified: boolean }>('/api/regret-requests', {
         method: 'POST',
         body: JSON.stringify({
           name: data.get('name'),
           email: data.get('email'),
-          subject: `Botón de arrepentimiento · Pedido ${reference}`,
-          message: `Solicitud de revocación de compra.\nPedido: ${reference}\n\nMotivo: ${String(data.get('reason') ?? '').trim() || 'No indicado'}`,
+          reference,
+          reason: data.get('reason'),
         }),
       })
       form.reset()
-      setFeedback({ message: `Registramos tu solicitud de arrepentimiento. ${result.message}` })
+      setFeedback({ message: `Registramos tu solicitud. Código: ${result.requestCode}. ${result.customerNotified ? 'También te enviamos el código por correo.' : 'No pudimos enviar el correo de confirmación; conserva este código y comunícate con nosotros si lo necesitas.'}` })
     } catch (requestError) {
       setFeedback({ message: requestError instanceof Error ? requestError.message : 'No se pudo enviar la solicitud.', isError: true })
     } finally {
@@ -56,7 +56,7 @@ function RegretForm({ store }: { store: StoreConfig['store'] | null }) {
 }
 
 const faqItems: { question: string; answer: ReactNode }[] = [
-  { question: '¿Cómo puedo pagar?', answer: 'Con Mercado Pago (tarjetas de crédito y débito, dinero en cuenta, cuotas según tu tarjeta) o por transferencia bancaria.' },
+  { question: '¿Cómo puedo pagar?', answer: 'Con Mercado Pago (tarjetas, dinero en cuenta y cuotas según disponibilidad) o por transferencia bancaria cuando esté habilitada en el checkout.' },
   { question: '¿Puedo pagar en cuotas?', answer: 'Sí. Las cuotas disponibles las ves al pagar en Mercado Pago, según tu tarjeta y banco.' },
   { question: '¿Cómo pago por transferencia?', answer: 'Elige «Transferencia bancaria» al finalizar el pedido, transfiere el total con el código del pedido como concepto y envíanos el comprobante por correo. Confirmamos el pago manualmente.' },
   { question: '¿Necesito una cuenta para comprar?', answer: 'No. Puedes comprar como invitado con tu correo. Con una cuenta ves el historial y retomas pagos pendientes.' },
@@ -65,7 +65,7 @@ const faqItems: { question: string; answer: ReactNode }[] = [
   { question: '¿Cómo elijo mi talle?', answer: 'Cada producto tiene una guía de talles con medidas en centímetros. Si dudas entre dos, elige el mayor para un calce más holgado.' },
   { question: 'Mi pago fue rechazado, ¿qué hago?', answer: 'Tu pedido queda pendiente y reservamos el stock. Desde tu cuenta puedes reintentar el pago. Tras varios rechazos, o pasados 3 días sin pago, el pedido se cancela y el stock se libera.' },
   { question: '¿Puedo cambiar una prenda?', answer: 'Sí, dentro de los 30 días corridos desde que la recibes, sin uso y con etiquetas. Escríbenos con tu número de pedido.' },
-  { question: '¿Puedo arrepentirme de mi compra?', answer: 'Sí, tienes 10 días corridos desde la recepción para revocarla sin dar motivos, desde el botón de arrepentimiento.' },
+  { question: '¿Puedo arrepentirme de mi compra?', answer: 'Sí, tienes 10 días corridos desde la entrega o la celebración del contrato, lo que ocurra último, para revocarla sin dar motivos ni afrontar gastos.' },
   { question: '¿Cómo uso un cupón o una tarjeta de regalo?', answer: 'Ingresa el código en el último paso de la compra. Las tarjetas de regalo se pagan con saldo y cubren total o parcialmente el pedido; el saldo restante se paga con otro medio.' },
   { question: '¿Cómo me doy de baja del newsletter o de mi cuenta?', answer: 'Desde el botón de baja, en el pie de la página.' },
 ]
@@ -165,9 +165,9 @@ function LegalPages({ page, store, onBack, onOpenPage, onOpenContact }: LegalPag
         <h2>2. Productos y precios</h2>
         <p>Los precios están expresados en pesos argentinos (ARS) e incluyen impuestos. La visualización en dólares es solo orientativa y usa una cotización de referencia: el cobro siempre se realiza en ARS. Las imágenes y descripciones buscan ser fieles; pueden existir pequeñas diferencias de color según tu pantalla.</p>
         <h2>3. Stock y confirmación del pedido</h2>
-        <p>Al iniciar el pago reservamos las unidades de tu pedido. El pedido queda confirmado cuando Mercado Pago acredita el pago. Si el pago no se completa, el pedido queda pendiente y puedes retomarlo desde tu cuenta; tras varios intentos rechazados el pedido se cancela y el stock se libera.</p>
+        <p>Al iniciar el pago reservamos las unidades de tu pedido. El pago se confirma cuando Mercado Pago lo acredita o, en una transferencia, cuando comprobamos su recepción. Si no se completa, el pedido queda pendiente y puedes retomarlo desde tu cuenta; tras varios intentos rechazados el pedido se cancela y el stock se libera.</p>
         <h2>4. Medios de pago</h2>
-        <p>Los pagos se procesan a través de Mercado Pago. UnFocus no almacena datos de tarjetas.</p>
+        <p>Puedes pagar mediante Mercado Pago o por transferencia bancaria cuando esté habilitada en el checkout. Las transferencias se confirman después de verificar su recepción. UnFocus no almacena datos de tarjetas bancarias.</p>
         <h2>5. Envíos y retiro</h2>
         <p>Enviamos a la dirección que indicas al comprar. El costo se informa antes de pagar. Los plazos dependen del transporte y de la zona; cuando despachamos tu pedido te enviamos el código de seguimiento por correo y en tu cuenta. Si está disponible, también puedes elegir retiro en persona sin costo.</p>
         <h2>6. Cambios, devoluciones y arrepentimiento</h2>
@@ -176,6 +176,8 @@ function LegalPages({ page, store, onBack, onOpenPage, onOpenContact }: LegalPag
         <p>Eres responsable de mantener la confidencialidad de tu contraseña y de la veracidad de los datos que cargues.</p>
         <h2>8. Defensa del consumidor</h2>
         <p>Rigen la Ley 24.240 de Defensa del Consumidor y normas complementarias. Podes presentar reclamos ante la autoridad de aplicación de tu jurisdicción. Para consultas, escríbenos a través de {contact}.</p>
+        <h2>9. Tarjetas de regalo</h2>
+        <p>El código digital se envía por correo cuando se confirma el pago. No tiene vencimiento y el saldo puede usarse total o parcialmente en el checkout; el importe restante puede pagarse con otro medio habilitado. Una tarjeta vinculada a una cuenta solo puede usarse desde esa cuenta. No se puede comprar otra tarjeta con su saldo. Ante pérdida del código o consultas sobre devoluciones, contáctanos a través de {contact}.</p>
       </>
     ),
     privacidad: (
@@ -183,11 +185,11 @@ function LegalPages({ page, store, onBack, onOpenPage, onOpenContact }: LegalPag
         <h2>1. Responsable del tratamiento</h2>
         <p>{seller}{sellerDetails ? ` (${sellerDetails})` : ''} es responsable de la base de datos que contiene tus datos personales.</p>
         <h2>2. Qué datos recopilamos</h2>
-        <p>Nombre, correo, teléfono, dirección de entrega, historial de pedidos, favoritos, reseñas y mensajes que nos envías. No almacenamos datos de tu tarjeta: el pago lo procesa Mercado Pago.</p>
+        <p>Nombre, correo, teléfono, dirección de entrega, historial de pedidos, favoritos, reseñas, suscripciones, bolsas recuperables y mensajes que nos envías. No almacenamos datos de tu tarjeta bancaria: el pago lo procesa Mercado Pago.</p>
         <h2>3. Para qué los usamos</h2>
         <p>Para gestionar tu cuenta y tus pedidos, enviarte los productos, enviarte correos sobre el estado de tu compra, responder consultas y, solo si te suscribes, enviarte novedades.</p>
         <h2>4. Con quién los compartimos</h2>
-        <p>Con Mercado Pago, para procesar el pago, y con los servicios de transporte, para entregar tu pedido. No vendemos tus datos.</p>
+        <p>Con Mercado Pago para procesar el pago, los servicios de transporte para entregar tu pedido y los proveedores de alojamiento y correo para operar la tienda y comunicarnos contigo. No vendemos tus datos.</p>
         <h2>5. Cookies</h2>
         <p>Usamos una cookie de sesión necesaria para mantener tu cuenta iniciada. No usamos cookies publicitarias.</p>
         <h2>6. Tus derechos</h2>
@@ -199,19 +201,19 @@ function LegalPages({ page, store, onBack, onOpenPage, onOpenContact }: LegalPag
         <h2>Cambios por talle o modelo</h2>
         <p>Puedes pedir un cambio dentro de los 30 días corridos desde que recibes tu pedido. La prenda debe estar sin uso, sin lavar y con sus etiquetas. Escríbenos a través de {contact} indicando tu número de pedido.</p>
         <h2>Prendas con falla</h2>
-        <p>Si recibes una prenda con defecto de fabricación, la cambiamos o te devolvemos el dinero, y nos hacemos cargo del costo de envío.</p>
+        <p>Los bienes nuevos no consumibles cuentan con una garantía legal de seis meses desde la entrega por defectos que afecten su funcionamiento o su correspondencia con lo ofrecido. Si necesitas hacerla valer, contáctanos; los gastos de traslado para ejecutar la garantía están a cargo del responsable.</p>
         <h2>Devolución del dinero</h2>
-        <p>Cuando corresponde, el reembolso se realiza por el mismo medio de pago que usaste, a través de Mercado Pago.</p>
+        <p>Cuando corresponde, coordinamos contigo el reembolso según el medio de pago utilizado.</p>
         <h2>Costos de envío en cambios</h2>
         <p>El costo de envío de un cambio por talle o preferencia está a cargo del cliente, salvo falla o error nuestro.</p>
         <h2>Derecho de arrepentimiento</h2>
-        <p>Además, por ley tienes <strong>10 días corridos</strong> desde la recepción del producto para revocar tu compra sin dar motivos. Puedes hacerlo desde el <button type="button" onClick={() => onOpenPage('arrepentimiento')}>botón de arrepentimiento</button>.</p>
+        <p>Además, por ley tienes <strong>10 días corridos</strong> desde la entrega o la celebración del contrato, lo que ocurra último, para revocar tu compra sin dar motivos ni afrontar gastos. Puedes hacerlo desde el <button type="button" onClick={() => onOpenPage('arrepentimiento')}>botón de arrepentimiento</button>.</p>
       </>
     ),
     arrepentimiento: (
       <>
-        <p>Según el artículo 34 de la Ley 24.240 y la Resolución 424/2020, puedes revocar tu compra dentro de los 10 días corridos contados desde que recibes el producto o desde que se celebra el contrato, lo que ocurra último. Esta revocación es gratuita: no debes dar motivos ni afrontar costos.</p>
-        <p>Completa el formulario. Quedará registrada tu solicitud con fecha y te responderemos por correo con los pasos para la devolución y el reembolso.</p>
+        <p>Según el artículo 34 de la Ley 24.240, puedes revocar tu compra dentro de los 10 días corridos contados desde que recibes el producto o desde que se celebra el contrato, lo que ocurra último. Esta revocación es gratuita: no debes dar motivos ni afrontar costos de devolución.</p>
+        <p>Completa el formulario y conserva el código de solicitud. Te responderemos por correo para coordinar la devolución y el reembolso.</p>
         <RegretForm store={store} />
       </>
     ),
@@ -225,11 +227,11 @@ function LegalPages({ page, store, onBack, onOpenPage, onOpenContact }: LegalPag
         <h2>Tus derechos como consumidor</h2>
         <p>Rige la Ley 24.240 de Defensa del Consumidor. Tienes derecho a información clara y veraz, a un trato digno y equitativo, a la seguridad de los productos y a reclamar ante cualquier incumplimiento.</p>
         <h2>Dónde reclamar</h2>
-        <p>Si tu reclamo no se resuelve con nosotros, puedes presentarlo en <a href="https://www.argentina.gob.ar/produccion/defensadelconsumidor" target="_blank" rel="noreferrer">Defensa del Consumidor (argentina.gob.ar)</a> o ante la autoridad de aplicación de tu jurisdicción. Las consultas y reclamos a UnFocus se reciben a través de {contact}.</p>
+        <p>Si tu reclamo no se resuelve con nosotros, puedes presentarlo ante la <a href="https://autogestion.produccion.gob.ar/consumidores" target="_blank" rel="noreferrer">Ventanilla Federal Única de Defensa del Consumidor</a> o la autoridad de aplicación de tu jurisdicción. Las consultas y reclamos a UnFocus se reciben a través de {contact}.</p>
         <h2>Datos del proveedor</h2>
         <p>{seller}{sellerDetails ? ` · ${sellerDetails}` : ''}</p>
         <h2>Arrepentimiento y baja</h2>
-        <p>Puedes revocar tu compra dentro de los 10 días desde la recepción desde el <button type="button" onClick={() => onOpenPage('arrepentimiento')}>botón de arrepentimiento</button>, y gestionar tus suscripciones desde el <button type="button" onClick={() => onOpenPage('baja')}>botón de baja</button>.</p>
+        <p>Puedes revocar tu compra dentro de los 10 días desde la entrega o la celebración del contrato, lo que ocurra último, desde el <button type="button" onClick={() => onOpenPage('arrepentimiento')}>botón de arrepentimiento</button>, y gestionar tus suscripciones desde el <button type="button" onClick={() => onOpenPage('baja')}>botón de baja</button>.</p>
       </>
     ),
     baja: (

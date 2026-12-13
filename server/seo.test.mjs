@@ -105,10 +105,22 @@ test('site metadata replaces canonical and escapes JSON-LD safely', () => {
     canonical: `${base}/contact`,
     jsonLd: { '@context': 'https://schema.org', name: '</script><script>alert(1)</script>' },
   })
+
   assert.equal((result.match(/rel="canonical"/g) ?? []).length, 1)
   assert.match(result, /<link rel="canonical" href="https:\/\/unfocus\.shop\/contact"/)
   assert.match(result, /\\u003c\/script>/)
   assert.doesNotMatch(injectSiteMeta(html, base, { canonical: '' }), /rel="canonical"/)
+})
+
+test('el contenido legal público refleja el formulario, el plazo y la transferencia', () => {
+  const regret = renderAgentContent({ legalPage: 'arrepentimiento' })
+  assert.match(regret, /formulario del botón de arrepentimiento/)
+  assert.match(regret, /lo que ocurra último/)
+  assert.doesNotMatch(regret, /424\/2020|Envía un correo/)
+  const changes = renderAgentContent({ legalPage: 'cambios' })
+  assert.match(changes, /garantía legal de seis meses/)
+  const terms = renderAgentContent({ legalPage: 'terminos' })
+  assert.match(terms, /transferencia bancaria/)
 })
 
 test('MCP server card advertises its read-only Streamable HTTP catalog tool', () => {
