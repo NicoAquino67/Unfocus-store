@@ -371,6 +371,7 @@
 .footer-legal a { color: var(--ink-soft); font-size: 10px; line-height: 1.5; text-decoration: none; }
 .footer-legal a:hover { color: var(--brand-blue-deep); text-decoration: underline; text-underline-offset: 3px; }
 .footer-business p { margin: 0; color: var(--ink-soft); font-size: 10px; line-height: 1.7; }
+.footer-business p a { color: inherit; overflow-wrap: anywhere; }
 .footer-bottom { display: flex; grid-column: 1 / -1; align-items: center; justify-content: space-between; gap: 20px; margin-top: 4px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 9px; }
 .footer-bottom a { color: var(--brand-blue-deep); font-weight: 600; text-decoration: none; }
 .footer-bottom a:hover { color: var(--brand-red); }

@@ -1204,6 +1204,11 @@ function App() {
     }
   }
 
+  const refreshStoreConfig = async () => {
+    const config = await apiRequest<StoreConfig>('/api/config')
+    setStoreConfig(config)
+  }
+
   const startCheckout = async () => {
     try {
       const config = await apiRequest<StoreConfig>('/api/config')
@@ -1360,7 +1365,7 @@ function App() {
 
       <main id="inicio" tabIndex={-1}>
         <Suspense fallback={<div className="async-route-loading" role="status">Cargando…</div>}>
-        {isAdminPage && currentUser?.isAdmin ? <ProductAdmin products={products} onSave={saveProduct} onDelete={deleteProduct} onClose={() => { navigateToStore(); void apiRequest<StoreConfig>('/api/config').then(setStoreConfig).catch(() => showNotice('No se pudieron actualizar las tarifas de envío.')) }} /> : isAccountPage || isAdminPage ? (
+        {isAdminPage && currentUser?.isAdmin ? <ProductAdmin products={products} onSave={saveProduct} onDelete={deleteProduct} onSettingsSaved={refreshStoreConfig} onClose={() => { navigateToStore(); void refreshStoreConfig().catch(() => showNotice('No se pudieron actualizar las tarifas de envío.')) }} /> : isAccountPage || isAdminPage ? (
           <AccountPanel key={orderToOpen === null ? 'account' : `${orderToOpen}-${orderOpenRequestId}`} user={currentUser} authLoading={authLoading} currency={displayCurrency} usdArsRate={usdArsRate} orderToOpen={orderToOpen} onAuthenticated={handleAuthenticated} onLogout={handleLogout} onOpenProduct={navigateToProduct} onOpenAdmin={navigateToAdmin} onToggleFavorite={toggleFavorite} />
         ) : legalPage ? <LegalPages page={legalPage} store={storeConfig?.store ?? null} onBack={navigateToStore} onOpenPage={navigateToLegal} onOpenContact={navigateToContact} /> : isContactPage ? <ContactPage onBack={navigateToStore} /> : isAboutPage ? <AboutPage onBack={navigateToStore} onOpenDiary={navigateToDiary} onOpenShop={navigateToShop} /> : isDiaryPage ? <DiaryPage onBack={navigateToStore} onSubmit={handleNewsletter} /> : activeProduct ? (
           <ProductDetail
@@ -1508,10 +1513,10 @@ function App() {
         </div>
         <div className="footer-group footer-business">
           <h2>Datos del comercio</h2>
-          {storeConfig?.store.legalName && <p>{storeConfig.store.legalName}{storeConfig.store.taxId ? <><br />CUIT {storeConfig.store.taxId}</> : null}{storeConfig.store.address ? <><br />{storeConfig.store.address}</> : null}</p>}
+          {storeConfig?.store && <p>{storeConfig.store.legalName && <>{storeConfig.store.legalName}<br /></>}{storeConfig.store.taxId && <>CUIT {storeConfig.store.taxId}<br /></>}{storeConfig.store.address && <>{storeConfig.store.address}<br /></>}{storeConfig.store.email && <><a href={`mailto:${storeConfig.store.email}`}>{storeConfig.store.email}</a><br /></>}{storeConfig.store.phone}</p>}
           {storeConfig?.store.dataFiscal && <a href={storeConfig.store.dataFiscal.link} target="_blank" rel="noopener noreferrer" aria-label="Consultar Data Fiscal en ARCA"><img src={storeConfig.store.dataFiscal.image} alt="Data Fiscal" className="footer-data-fiscal" /></a>}
         </div>
-        <div className="footer-bottom"><span>© 2026 UnFocus</span>{storeConfig?.store.email && <a href={`mailto:${storeConfig.store.email}`}>{storeConfig.store.email}</a>}</div>
+        <div className="footer-bottom"><span>© 2026 UnFocus</span></div>
       </footer>
 
       {notice && <div className="toast" role="status">{notice}</div>}

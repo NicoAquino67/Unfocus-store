@@ -35,6 +35,7 @@ type ProductAdminProps = {
   products: Product[]
   onSave: (product: Product) => Promise<void>
   onDelete: (productId: number) => Promise<void>
+  onSettingsSaved: () => Promise<void>
   onClose: () => void
 }
 
@@ -152,7 +153,7 @@ const optimizeImage = async (file: File) => {
 const createSlug = (value: string) =>
   value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
 
-function ProductAdmin({ products, onSave, onDelete, onClose }: ProductAdminProps) {
+function ProductAdmin({ products, onSave, onDelete, onSettingsSaved, onClose }: ProductAdminProps) {
   const [activeSection, setActiveSection] = useState<(typeof adminSections)[number]['id']>('products')
   const [query, setQuery] = useState('')
   const [draft, setDraft] = useState<ProductDraft | null>(null)
@@ -455,12 +456,19 @@ function ProductAdmin({ products, onSave, onDelete, onClose }: ProductAdminProps
     event.preventDefault()
     if (!settings) return
     setSettingsMessage('')
+    let result: { settings: StoreSettings }
     try {
-      const result = await apiRequest<{ settings: StoreSettings }>('/api/admin/settings', { method: 'PUT', body: JSON.stringify(settings) })
-      setSettings(result.settings)
-      setSettingsMessage('Configuración guardada.')
+      result = await apiRequest<{ settings: StoreSettings }>('/api/admin/settings', { method: 'PUT', body: JSON.stringify(settings) })
     } catch (requestError) {
       setSettingsMessage(requestError instanceof Error ? requestError.message : 'No se pudo guardar la configuración.')
+      return
+    }
+    setSettings(result.settings)
+    try {
+      await onSettingsSaved()
+      setSettingsMessage('Configuración guardada.')
+    } catch {
+      setSettingsMessage('Configuración guardada, pero no se pudo actualizar la información de la tienda. Recarga la página.')
     }
   }
 
