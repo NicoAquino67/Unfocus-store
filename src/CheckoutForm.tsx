@@ -13,7 +13,7 @@ type CheckoutFormProps = {
   user: AccountUser | null
   subtotal: number
   digitalOnly: boolean
-  items: { productId: number; size: string; quantity: number }[]
+  items: { productId: number; size: string; color: string; quantity: number }[]
   shipping: StoreConfig['shipping'] | null
   transfer: StoreConfig['transfer']
   currency: DisplayCurrency

@@ -348,7 +348,7 @@ function AccountPanel({ user, authLoading, currency, usdArsRate, orderToOpen, on
                 <div><span className={`account-order__status account-order__status--${order.status}`}>{orderStatusLabel(order.status)}</span><strong>{formatPrice(order.totalArs, currency, usdArsRate)}</strong></div>
               </div>
               <div className="account-order__meta">
-                <div className="account-order__items">{order.items.map((item, index) => <span key={`${order.id}-${index}`}>{item.quantity} × {item.name} · {item.size}</span>)}{order.giftCards?.map((card) => <span key={card.code}>Código de tu tarjeta: <strong>{card.code}</strong> · saldo {formatPrice(card.balanceArs, currency, usdArsRate)}</span>)}{order.giftCardArs ? <span>Pagado con tarjeta de regalo: {formatPrice(order.giftCardArs, currency, usdArsRate)}</span> : null}{order.discountArs ? <span>Cupón {order.couponCode}: -{formatPrice(order.discountArs, currency, usdArsRate)}</span> : null}</div>
+                <div className="account-order__items">{order.items.map((item, index) => <span key={`${order.id}-${index}`}>{item.quantity} × {item.name} · {item.size}{item.color ? ` · ${item.color}` : ''}</span>)}{order.giftCards?.map((card) => <span key={card.code}>Código de tu tarjeta: <strong>{card.code}</strong> · saldo {formatPrice(card.balanceArs, currency, usdArsRate)}</span>)}{order.giftCardArs ? <span>Pagado con tarjeta de regalo: {formatPrice(order.giftCardArs, currency, usdArsRate)}</span> : null}{order.discountArs ? <span>Cupón {order.couponCode}: -{formatPrice(order.discountArs, currency, usdArsRate)}</span> : null}</div>
                 <button className="account-order__toggle" type="button" onClick={() => setSelectedOrderId(isOpen ? null : order.id)}>{isOpen ? 'Ocultar detalle' : 'Ver detalle'}</button>
               </div>
               {order.status === 'pending_payment' && order.paymentMethod === 'transfer' && order.transfer && (
@@ -376,7 +376,7 @@ function AccountPanel({ user, authLoading, currency, usdArsRate, orderToOpen, on
                   {order.items.map((item) => (
                     <div key={`${order.id}-${item.name}-${item.size}`} className="account-order__detail-item">
                       <span>{item.name}</span>
-                      <span>Talla {item.size}</span>
+                      <span>Talla {item.size}{item.color ? ` · Color ${item.color}` : ''}</span>
                       <span>{item.quantity} u.</span>
                       <strong>{formatPrice(item.unitPriceArs * item.quantity, currency, usdArsRate)}</strong>
                     </div>

@@ -24,7 +24,7 @@
     "lucide-react": "^1.89.0",
     "mercadopago": "^3.7.0",
     "mysql2": "^3.26.6",
-    "nodemailer": "^10.6.5",
+    "nodemailer": "11.4.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

@@ -13,6 +13,7 @@ export type AccountOrderItem = {
   slug: string
   image: string
   size: string
+  color: string
   quantity: number
   unitPriceArs: number
 }

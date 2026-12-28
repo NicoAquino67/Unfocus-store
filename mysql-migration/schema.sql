@@ -104,6 +104,12 @@ CREATE TABLE order_items (
   FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
+CREATE TABLE order_item_colors (
+  order_item_id BIGINT PRIMARY KEY,
+  color VARCHAR(100) NOT NULL,
+  FOREIGN KEY (order_item_id) REFERENCES order_items(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
 CREATE TABLE notifications (
   id BIGINT PRIMARY KEY AUTO_INCREMENT,
   user_id BIGINT,

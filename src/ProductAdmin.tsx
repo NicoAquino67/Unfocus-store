@@ -28,7 +28,7 @@ type ProductDraft = {
   description: string
   designDescription: string
   images: string[]
-  colors: { name: string; hex: string; imageSources: string[] }[]
+  colors: { name: string; hex: string; imageSources: string[]; stockBySize?: Record<string, number> }[]
 }
 
 type ProductAdminProps = {
@@ -42,6 +42,7 @@ type ProductAdminProps = {
 const adminSections = [
   { id: 'overview', label: 'Resumen' },
   { id: 'products', label: 'Productos' },
+  { id: 'inventory', label: 'Inventario sin estampar' },
   { id: 'orders', label: 'Pedidos' },
   { id: 'settings', label: 'Configuración' },
   { id: 'coupons', label: 'Cupones' },
@@ -123,6 +124,7 @@ const productToDraft = (product: Product): ProductDraft => {
       name: color.name,
       hex: color.hex,
       imageSources: color.imageIndexes.map((index) => images[index]).filter((image): image is string => Boolean(image)),
+      ...(color.stockBySize ? { stockBySize: color.stockBySize } : {}),
     })),
   }
 }
@@ -175,6 +177,9 @@ function ProductAdmin({ products, onSave, onDelete, onSettingsSaved, onClose }: 
   const [correoBusyId, setCorreoBusyId] = useState<number | null>(null)
   const [reportDays, setReportDays] = useState(30)
   const [report, setReport] = useState<AdminReport | null>(null)
+  const [inventoryRows, setInventoryRows] = useState<Record<number, Record<string, Record<string, number>>>>({})
+  const [inventoryMessage, setInventoryMessage] = useState('')
+  const [savingInventoryId, setSavingInventoryId] = useState<number | null>(null)
 
   useEffect(() => {
     let isCurrent = true
@@ -229,6 +234,49 @@ function ProductAdmin({ products, onSave, onDelete, onSettingsSaved, onClose }: 
     `${product.name} ${product.description}`.toLocaleLowerCase('es').includes(query.toLocaleLowerCase('es').trim()),
   )
   const inventoryValue = products.reduce((total, product) => total + getSalePrice(product), 0)
+
+  const inventoryProducts = adminProductsLoaded ? adminProducts.filter((product) => !product.isGiftCard) : products.filter((product) => !product.isGiftCard)
+  const inventoryStock = (product: Product, color: string) => {
+    const saved = inventoryRows[product.id]?.[color]
+    if (saved) return saved
+    if (color !== 'Sin color especificado') {
+      const detailed = product.colors?.find((entry) => entry.name === color)?.stockBySize
+      if (detailed) return detailed
+    }
+    return Object.fromEntries(sizes.map((size) => [size, Number(product.stockBySize?.[size] ?? 0)]))
+  }
+  const updateInventoryStock = (productId: number, color: string, size: string, quantity: number) => {
+    const product = inventoryProducts.find((entry) => entry.id === productId)
+    const existingStock = product ? inventoryStock(product, color) : {}
+    setInventoryRows((current) => ({
+      ...current,
+      [productId]: {
+        ...(current[productId] ?? {}),
+        [color]: {
+          ...(current[productId]?.[color] ?? existingStock),
+          [size]: Math.max(0, quantity),
+        },
+      },
+    }))
+    setInventoryMessage('')
+  }
+  const saveInventory = async (product: Product) => {
+    const colors = product.colors?.length ? product.colors.map((entry) => entry.name) : ['Sin color especificado']
+    setSavingInventoryId(product.id)
+    try {
+      const { product: updated } = await apiRequest<{ product: Product }>(`/api/admin/inventory/${product.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ rows: colors.map((color) => ({ color, stockBySize: inventoryStock(product, color) })) }),
+      })
+      setAdminProducts((current) => current.map((entry) => entry.id === updated.id ? updated : entry))
+      setInventoryRows((current) => { const next = { ...current }; delete next[product.id]; return next })
+      setInventoryMessage(`Inventario de ${updated.name} guardado.`)
+    } catch (requestError) {
+      setInventoryMessage(requestError instanceof Error ? requestError.message : 'No se pudo guardar el inventario.')
+    } finally {
+      setSavingInventoryId(null)
+    }
+  }
 
   const updatePricingField = (field: 'garmentCostArs' | 'logisticsCostArs' | 'productionCostArs' | 'taxPercent' | 'profitPercent', value: string) => {
     setDraft((current) => {
@@ -362,6 +410,7 @@ function ProductAdmin({ products, onSave, onDelete, onSettingsSaved, onClose }: 
         imageIndexes: color.imageSources
           .map((image) => draft.images.indexOf(image))
           .filter((index) => index >= 0),
+        ...(color.stockBySize ? { stockBySize: color.stockBySize } : {}),
       })),
       badge: draft.discountType === 'none' ? '' : 'PROMO',
     }
@@ -681,6 +730,41 @@ function ProductAdmin({ products, onSave, onDelete, onSettingsSaved, onClose }: 
       )}
       </div>
 
+      <div id="admin-section-inventory" hidden={activeSection !== 'inventory'}>
+        <section className="admin-blank-inventory" aria-labelledby="blank-inventory-title">
+          <div className="admin-inventory__toolbar">
+            <div>
+              <p className="eyebrow">Materia prima para estampar</p>
+              <h2 id="blank-inventory-title">Inventario sin estampar</h2>
+              <p className="admin-hint">Carga el stock físico disponible por diseño, color y talle. Al crear un pedido se descuenta automáticamente la variante elegida.</p>
+            </div>
+          </div>
+          {inventoryMessage && <p className="admin-settings-panel__message" role="status">{inventoryMessage}</p>}
+          <div className="admin-table-wrap">
+            <table className="admin-table admin-blank-inventory__table">
+              <thead><tr><th scope="col">Producto / diseño</th><th scope="col">Color de prenda</th>{sizes.map((size) => <th key={size} scope="col">{size}</th>)}<th scope="col">Acciones</th></tr></thead>
+              <tbody>
+                {inventoryProducts.flatMap((product) => {
+                  const colors = product.colors?.length ? product.colors : [{ name: 'Sin color especificado', hex: '', imageIndexes: [] }]
+                  return colors.map((color, colorIndex) => {
+                    const stock = inventoryStock(product, color.name)
+                    return (
+                      <tr key={`${product.id}-${color.name}`}>
+                        {colorIndex === 0 && <td rowSpan={colors.length}><div className="admin-product-cell"><img src={getProductImage(product)} alt="" width="55" height="64" /><div><strong>{product.name}</strong><span>{product.category}</span></div></div></td>}
+                        <td><span className="admin-inventory-color"><span style={{ backgroundColor: color.hex || '#eef1ef' }} />{color.name}</span></td>
+                        {sizes.map((size) => <td key={size}><input className="admin-inventory-input" type="number" min="0" step="1" value={stock[size] ?? 0} aria-label={`Stock de ${product.name}, ${color.name}, talle ${size}`} onChange={(event) => updateInventoryStock(product.id, color.name, size, Number(event.target.value))} /></td>)}
+                        {colorIndex === 0 && <td rowSpan={colors.length}><button className="button button--dark" type="button" disabled={savingInventoryId === product.id} onClick={() => { void saveInventory(product) }}><Check size={15} /> {savingInventoryId === product.id ? 'Guardando…' : 'Guardar'}</button></td>}
+                      </tr>
+                    )
+                  })
+                })}
+                {inventoryProducts.length === 0 && <tr><td className="admin-empty" colSpan={10}>Todavía no hay productos físicos en el inventario.</td></tr>}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+
           <div id="admin-section-orders" hidden={activeSection !== 'orders'}>
           <div className="admin-order-panel">
             <div className="admin-order-panel__header"><p className="eyebrow">Pedidos</p><h3>Estado de operaciones</h3></div>
@@ -702,7 +786,7 @@ function ProductAdmin({ products, onSave, onDelete, onSettingsSaved, onClose }: 
                 </div>
                 <div className="admin-order-card__shipping">
                   <p>{order.shipping.method === 'pickup' ? 'Retiro en persona' : 'Envío'}: {order.shipping.name} · {order.shipping.phone}{order.shipping.method === 'delivery' && order.shipping.street ? ` · ${order.shipping.street}, ${order.shipping.city}, ${order.shipping.province} (${order.shipping.postalCode})` : ''}{order.shipping.notes ? ` · “${order.shipping.notes}”` : ''}</p>
-                  <p>{order.items.map((item) => `${item.quantity}× ${item.name} (${item.size})`).join(', ')}</p>
+                  <p>{order.items.map((item) => `${item.quantity}× ${item.name} · Talle ${item.size}${item.color ? ` · Color ${item.color}` : ''}`).join(', ')}</p>
                   {order.status === 'paid' && (
                     <div className="admin-tracking-form">
                       {order.shipping.method === 'delivery' && correoStatus?.configured && !order.miCorreoImported && (

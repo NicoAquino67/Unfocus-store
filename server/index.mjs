@@ -16,6 +16,7 @@ import { readDataFiscalConfig } from './dataFiscal.mjs'
 import { buildLlmsTxt, buildMarkdownPage, buildMcpServerCard, buildHomepageJsonLd, buildRobotsTxt, buildSitemapXml, injectAgentContent, injectImagePreload, injectProductMeta, injectSiteMeta, renderAgentContent } from './seo.mjs'
 import { createPasswordResetAttemptLimiter, createPasswordResetCode, hashPasswordResetCode, isValidPasswordResetToken } from './passwordReset.mjs'
 import { createEmailMessage, productEmailItem } from './emailPreviews.mjs'
+import { adjustDetailedInventory, hasDetailedInventory, normalizeStockBySize, stockForColorAndSize, totalDetailedStock, unspecifiedInventoryColor } from './inventory.mjs'
 
 const serverDirectory = path.dirname(fileURLToPath(import.meta.url))
 const projectDirectory = path.resolve(serverDirectory, '..')
@@ -75,6 +76,13 @@ await database.prepare(`
     reminded_at BIGINT,
     completed_at BIGINT,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin
+`).run()
+await database.prepare(`
+  CREATE TABLE IF NOT EXISTS order_item_colors (
+    order_item_id BIGINT PRIMARY KEY,
+    color VARCHAR(100) NOT NULL,
+    FOREIGN KEY (order_item_id) REFERENCES order_items(id) ON DELETE CASCADE
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin
 `).run()
 
@@ -310,11 +318,19 @@ const giftCardLines = async (orderId) => {
 const sendOrderEmail = async (orderId, kind) => {
   const order = (await database.prepare('SELECT o.*, u.name AS user_name, u.email AS user_email FROM orders o JOIN users u ON u.id = o.user_id WHERE o.id = ?').get(orderId))
   if (!order) return false
-  const items = (await database.prepare('SELECT oi.product_name, oi.image_url, oi.size, oi.quantity, oi.unit_price_ars, p.id AS product_id, p.slug AS current_slug, COALESCE(p.is_gift_card, 0) AS is_gift_card FROM order_items oi LEFT JOIN products p ON p.id = oi.product_id WHERE oi.order_id = ?').all(orderId))
-  const itemLines = items.map((item) => `- ${item.quantity} × ${item.product_name} (${item.is_gift_card ? 'tarjeta' : `talle ${item.size}`}): ${formatArs(item.unit_price_ars * item.quantity)}`).join('\n')
+  const items = (await database.prepare(`
+    SELECT oi.product_name, oi.image_url, oi.size, oi.quantity, oi.unit_price_ars,
+      p.id AS product_id, p.slug AS current_slug, COALESCE(p.is_gift_card, 0) AS is_gift_card,
+      COALESCE(oic.color, '') AS color
+    FROM order_items oi
+    LEFT JOIN products p ON p.id = oi.product_id
+    LEFT JOIN order_item_colors oic ON oic.order_item_id = oi.id
+    WHERE oi.order_id = ? ORDER BY oi.id
+  `).all(orderId))
+  const itemLines = items.map((item) => `- ${item.quantity} × ${item.product_name} (${item.is_gift_card ? 'tarjeta' : `talle ${item.size} · color ${item.color || unspecifiedInventoryColor}`}): ${formatArs(item.unit_price_ars * item.quantity)}`).join('\n')
   const emailItems = items.map((item) => productEmailItem({
     name: item.product_name,
-    details: `Cantidad: ${item.quantity} · ${item.is_gift_card ? 'Tarjeta de regalo' : `Talle ${item.size}`} · ${formatArs(item.unit_price_ars * item.quantity)}`,
+    details: `Cantidad: ${item.quantity} · ${item.is_gift_card ? 'Tarjeta de regalo' : `Talle ${item.size} · Color ${item.color || unspecifiedInventoryColor}`} · ${formatArs(item.unit_price_ars * item.quantity)}`,
     slug: item.current_slug, imagePath: item.image_url, productId: item.product_id,
   }, publicBaseUrl))
   const totals = `${order.discount_ars ? `Descuento (${order.coupon_code}): -${formatArs(order.discount_ars)}\n` : ''}${order.gift_card_ars ? `Pagado con tarjeta de regalo: -${formatArs(order.gift_card_ars)}\n` : ''}Envío: ${order.shipping_cost_ars ? formatArs(order.shipping_cost_ars) : 'Sin cargo'}\nTotal: ${formatArs(order.total_ars)}`
@@ -352,6 +368,34 @@ const sendOrderEmail = async (orderId, kind) => {
     to: order.user_email, subject, text: `${body}\n${signature}`,
     template: { kind: 'order', data: { status: kind, bodyText: body, bodyBeforeItems, bodyAfterItems, items: emailItems, trackingUrl: order.tracking_url } },
     replyTo: storeSettings.email || undefined,
+  })
+}
+
+const sendAdminOrderEmail = async (orderId) => {
+  const recipient = storeSettings.email || process.env.CONTACT_TO_EMAIL?.trim() || process.env.ADMIN_EMAIL?.trim()
+  if (!recipient) return false
+  const order = (await database.prepare(`
+    SELECT o.*, u.name AS user_name, u.email AS user_email, u.phone AS user_phone
+    FROM orders o JOIN users u ON u.id = o.user_id WHERE o.id = ?
+  `).get(orderId))
+  if (!order) return false
+  const items = (await database.prepare(`
+    SELECT oi.product_name, oi.size, oi.quantity, COALESCE(p.is_gift_card, 0) AS is_gift_card,
+      COALESCE(oic.color, '') AS color
+    FROM order_items oi
+    LEFT JOIN products p ON p.id = oi.product_id
+    LEFT JOIN order_item_colors oic ON oic.order_item_id = oi.id
+    WHERE oi.order_id = ? ORDER BY oi.id
+  `).all(orderId))
+  const productionLines = items.map((item) => item.is_gift_card
+    ? `- Tarjeta de regalo: ${item.quantity} × ${formatArs(Number(item.size))}`
+    : `- Diseño: ${item.product_name}\n  Talle: ${item.size}\n  Color: ${item.color || unspecifiedInventoryColor}\n  Cantidad: ${item.quantity}`).join('\n')
+  return sendMail({
+    to: recipient,
+    fromName: 'UnFocus · Pedidos',
+    subject: `Nuevo pedido ${order.reference} para preparar`,
+    text: `Hay un nuevo pedido en UnFocus.\n\nPedido: ${order.reference}\nEstado: ${order.status}\nPropietario: ${order.user_name}\nCorreo: ${order.user_email}\nTeléfono: ${order.user_phone || order.shipping_phone || 'No informado'}\n\n${productionLines}\n\nTotal: ${formatArs(order.total_ars)}\n${shippingSummary(order)}`,
+    replyTo: order.user_email,
   })
 }
 
@@ -864,11 +908,8 @@ const validateProduct = (body) => {
   const taxPercent = Number(body.taxPercent ?? 0)
   const profitPercent = Number(body.profitPercent ?? 0)
   const hasSizeStock = body.stockBySize !== null && typeof body.stockBySize === 'object' && !Array.isArray(body.stockBySize)
-  const stockBySize = hasSizeStock
-    ? Object.fromEntries(Object.entries(body.stockBySize).map(([size, value]) => [size, Number(value)]))
-    : {}
-  const hasInvalidSizeStock = Object.entries(stockBySize).some(([size, value]) => !sizes.includes(size) || !Number.isSafeInteger(value) || value < 0)
-  const stock = hasSizeStock ? Object.values(stockBySize).reduce((total, value) => total + value, 0) : Number(body.stock)
+  const normalizedStock = hasSizeStock ? normalizeStockBySize(body.stockBySize, sizes) : null
+  const stockBySize = normalizedStock ?? {}
   const composition = typeof body.composition === 'string' ? body.composition.trim() : ''
   const description = typeof body.description === 'string' ? body.description.trim() : ''
   const designDescription = typeof body.designDescription === 'string' ? body.designDescription.trim() : ''
@@ -885,7 +926,7 @@ const validateProduct = (body) => {
   if (!Number.isFinite(profitPercent) || profitPercent < 0 || profitPercent > 1000) throw new Error('La ganancia porcentual debe estar entre 0 y 1000.')
   if (discountType === 'percent' && (!Number.isInteger(discountValue) || discountValue < 1 || discountValue > 90)) throw new Error('El descuento porcentual debe ser un entero entre 1 y 90.')
   if (discountType === 'fixed' && (!Number.isInteger(discountValue) || discountValue < 1 || discountValue >= price)) throw new Error('El descuento en pesos debe ser un entero menor al precio original.')
-  if (hasInvalidSizeStock || !Number.isSafeInteger(stock) || stock < 0) throw new Error('El stock por talle debe contener números enteros mayores o iguales a cero.')
+  if (!hasSizeStock && (!Number.isSafeInteger(Number(body.stock)) || Number(body.stock) < 0)) throw new Error('El stock por talle debe contener números enteros mayores o iguales a cero.')
   if (!category || category.length > 50) throw new Error('La categoría no es válida.')
   if (!composition || composition.length > 100) throw new Error('La composición es obligatoria.')
   if (!description || description.length > 500) throw new Error('La descripción debe tener hasta 500 caracteres.')
@@ -901,10 +942,20 @@ const validateProduct = (body) => {
     if (!Array.isArray(imageIndexes) || imageIndexes.length < 1 || imageIndexes.some((index) => !Number.isSafeInteger(index) || index < 0 || index >= gallery.length)) {
       throw new Error(`Selecciona al menos una imagen válida para el color ${colorName}.`)
     }
-    return { name: colorName, hex: hex.toUpperCase(), imageIndexes: [...new Set(imageIndexes)] }
+    const colorStock = color?.stockBySize === undefined ? null : normalizeStockBySize(color.stockBySize, sizes)
+    if (color?.stockBySize !== undefined && !colorStock) throw new Error(`El inventario del color ${colorName} no es válido.`)
+    return {
+      name: colorName,
+      hex: hex.toUpperCase(),
+      imageIndexes: [...new Set(imageIndexes)],
+      ...(colorStock ? { stockBySize: colorStock } : {}),
+    }
   })
   if (new Set(normalizedColors.map((color) => color.name.toLocaleLowerCase())).size !== normalizedColors.length) throw new Error('Los nombres de color no se pueden repetir.')
-  return { name, slug, price, garmentCostArs, logisticsCostArs, productionCostArs, taxPercent, profitPercent, discountType, discountValue, stock, stockBySize, composition, description, designDescription, category, gallery, colors: normalizedColors }
+  const detailedStock = hasDetailedInventory(normalizedColors) ? totalDetailedStock(normalizedColors, sizes) : null
+  const stock = Object.values(detailedStock ?? stockBySize).reduce((total, value) => total + Number(value), 0)
+  const finalStockBySize = detailedStock ?? stockBySize
+  return { name, slug, price, garmentCostArs, logisticsCostArs, productionCostArs, taxPercent, profitPercent, discountType, discountValue, stock, stockBySize: finalStockBySize, composition, description, designDescription, category, gallery, colors: normalizedColors }
 }
 
 const requireProductBody = async (body) => {
@@ -971,6 +1022,48 @@ app.get('/api/admin/products', requireAdmin, async (_request, response) => {
   response.json({ products: (await allProducts.all()).map(adminProductFromRow) })
 })
 
+const inventoryColorName = (color) => String(color || unspecifiedInventoryColor).trim() || unspecifiedInventoryColor
+
+app.put('/api/admin/inventory/:id', requireAdmin, async (request, response) => {
+  const id = Number(request.params.id)
+  if (!Number.isSafeInteger(id) || id < 1) return response.status(400).json({ error: 'Producto inválido.' })
+  if (!Array.isArray(request.body?.rows) || request.body.rows.length > 12) return response.status(400).json({ error: 'El inventario recibido no es válido.' })
+  try {
+    const product = await database.transaction(async () => {
+      const current = (await database.prepare('SELECT * FROM products WHERE id = ? FOR UPDATE').get(id))
+      if (!current || current.is_gift_card) throw new Error('Producto de inventario no encontrado.')
+      const colors = JSON.parse(current.colors_json || '[]')
+      const rows = request.body.rows.map((row) => ({
+        color: inventoryColorName(row?.color),
+        stockBySize: normalizeStockBySize(row?.stockBySize, sizes),
+      }))
+      if (rows.some((row) => !row.stockBySize)) throw new Error('Cada color necesita stock por talle.')
+      if (new Set(rows.map((row) => row.color)).size !== rows.length) throw new Error('Cada color solo puede aparecer una vez.')
+
+      let nextColors = colors
+      let nextStockBySize
+      if (colors.length) {
+        if (rows.length !== colors.length || colors.some((color) => !rows.some((row) => row.color === color.name))) {
+          throw new Error('Completa el inventario de todos los colores configurados.')
+        }
+        nextColors = colors.map((color) => ({ ...color, stockBySize: rows.find((row) => row.color === color.name).stockBySize }))
+        nextStockBySize = totalDetailedStock(nextColors, sizes)
+      } else {
+        if (rows.length !== 1 || rows[0].color !== unspecifiedInventoryColor) throw new Error('Configura colores en el producto antes de dividir su inventario.')
+        nextStockBySize = rows[0].stockBySize
+      }
+      const nextStock = Object.values(nextStockBySize).reduce((total, value) => total + value, 0)
+      await database.prepare('UPDATE products SET stock = ?, stock_by_size = ?, colors_json = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?')
+        .run(nextStock, JSON.stringify(nextStockBySize), JSON.stringify(nextColors), id)
+      return productFromRow((await selectProductById.get(id)))
+    })
+    await notifyRestockedCustomers(id, product.name, product.stockBySize || {})
+    response.json({ product })
+  } catch (error) {
+    response.status(400).json({ error: error.message || 'No se pudo guardar el inventario.' })
+  }
+})
+
 const serializeOrder = async (order, extra = {}) => ({
   id: order.id,
   reference: order.reference,
@@ -1001,7 +1094,12 @@ const serializeOrder = async (order, extra = {}) => ({
   shippedAt: order.shipped_at ?? null,
   correoArgentino: Boolean(order.ca_tracking_number),
   miCorreoImported: Boolean(order.mc_imported_at),
-  items: (await database.prepare('SELECT product_name AS name, product_slug AS slug, image_url AS image, size, quantity, unit_price_ars AS unitPriceArs FROM order_items WHERE order_id = ?').all(order.id)),
+  items: (await database.prepare(`
+    SELECT oi.product_name AS name, oi.product_slug AS slug, oi.image_url AS image, oi.size, oi.quantity,
+      oi.unit_price_ars AS unitPriceArs, COALESCE(oic.color, '') AS color
+    FROM order_items oi LEFT JOIN order_item_colors oic ON oic.order_item_id = oi.id
+    WHERE oi.order_id = ? ORDER BY oi.id
+  `).all(order.id)),
   ...extra,
 })
 
@@ -1193,12 +1291,13 @@ const buildOrderFromItems = async (items, userId) => {
   const allowedSizes = new Set(['XS', 'S', 'M', 'L', 'XL', '2XL', '3XL'])
   if (!Array.isArray(items) || !items.length || items.length > 20) throw new Error('El pedido no tiene productos válidos.')
   const orderItems = []
-  const requestedByProductAndSize = new Map()
+  const requestedByVariant = new Map()
   let total = 0
   let eligibleSubtotal = 0
   for (const item of items) {
     const productId = Number(item.productId)
     const quantity = Number(item.quantity)
+    const requestedColor = typeof item.color === 'string' ? item.color.trim().slice(0, 100) : ''
     const productRow = (await selectProductById.get(productId))
     if (!productRow || !Number.isInteger(quantity) || quantity < 1 || quantity > 20 || (!productRow.is_gift_card && !allowedSizes.has(item.size))) throw new Error('Revisa los productos, cantidades y tallas del pedido.')
     const product = productFromRow(productRow)
@@ -1206,17 +1305,21 @@ const buildOrderFromItems = async (items, userId) => {
       const amount = Number(item.size)
       if (!Number.isInteger(amount) || amount < giftCardMinimumArs || amount > giftCardMaximumArs) throw new Error(`El monto de la tarjeta debe estar entre $${giftCardMinimumArs.toLocaleString('es-AR')} y $${giftCardMaximumArs.toLocaleString('es-AR')}.`)
       total += amount * quantity
-      orderItems.push({ product, quantity, size: String(amount), unitPrice: amount })
+      orderItems.push({ product, quantity, size: String(amount), color: '', unitPrice: amount })
       continue
     }
-    const stockForSize = Number(product.stockBySize?.[item.size] ?? 0)
-    const stockKey = `${productId}:${item.size}`
-    const requested = (requestedByProductAndSize.get(stockKey) ?? 0) + quantity
-    if (stockForSize < requested) throw new Error(`No hay stock suficiente para ${product.name} en talla ${item.size}.`)
-    requestedByProductAndSize.set(stockKey, requested)
+    const color = product.colors?.length
+      ? (product.colors.find((candidate) => candidate.name === requestedColor)?.name ?? '')
+      : unspecifiedInventoryColor
+    if (product.colors?.length && !color) throw new Error(`Selecciona un color válido para ${product.name}.`)
+    const stockForSize = stockForColorAndSize(product.colors ?? [], product.stockBySize, color, item.size)
+    const stockKey = `${productId}:${item.size}:${color}`
+    const requested = (requestedByVariant.get(stockKey) ?? 0) + quantity
+    if (stockForSize < requested) throw new Error(`No hay stock suficiente para ${product.name}, color ${color}, talla ${item.size}.`)
+    requestedByVariant.set(stockKey, requested)
     total += product.salePrice * quantity
     eligibleSubtotal += product.salePrice * quantity
-    orderItems.push({ product, quantity, size: item.size, unitPrice: product.salePrice })
+    orderItems.push({ product, quantity, size: item.size, color, unitPrice: product.salePrice })
   }
   const reference = `UF-${new Date().getFullYear()}-${randomBytes(3).toString('hex').toUpperCase()}`
   return { orderItems, total, eligibleSubtotal, reference, userId }
@@ -1267,17 +1370,20 @@ const createOrderRecord = async (request, items, shipping, { notify = true, paym
       }
       const insertItem = database.prepare('INSERT INTO order_items (order_id, product_id, product_name, product_slug, image_url, size, quantity, unit_price_ars) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
       for (const item of orderItems) {
-        await insertItem.run(orderId, item.product.id, item.product.name, item.product.slug, item.product.gallery?.[0]?.src ?? '', item.size, item.quantity, item.unitPrice)
+        const inserted = await insertItem.run(orderId, item.product.id, item.product.name, item.product.slug, item.product.gallery?.[0]?.src ?? '', item.size, item.quantity, item.unitPrice)
         if (item.product.isGiftCard) continue
+        await database.prepare('INSERT INTO order_item_colors (order_item_id, color) VALUES (?, ?)').run(inserted.lastInsertRowid, item.color)
         const existingStock = JSON.parse((await selectProductById.get(item.product.id)).stock_by_size || '{}')
         const nextSizeStock = Number(existingStock[item.size] ?? 0) - item.quantity
         existingStock[item.size] = nextSizeStock
         const nextTotalStock = Number((await selectProductById.get(item.product.id)).stock || 0) - item.quantity
         if (nextSizeStock < 0 || nextTotalStock < 0) throw new Error('Stock inconsistente.')
-        await database.prepare('UPDATE products SET stock = ?, stock_by_size = ? WHERE id = ?').run(nextTotalStock, JSON.stringify(existingStock), item.product.id)
+        const currentColors = JSON.parse((await selectProductById.get(item.product.id)).colors_json || '[]')
+        const nextColors = adjustDetailedInventory(currentColors, item.color, item.size, -item.quantity)
+        await database.prepare('UPDATE products SET stock = ?, stock_by_size = ?, colors_json = ? WHERE id = ?').run(nextTotalStock, JSON.stringify(existingStock), JSON.stringify(nextColors), item.product.id)
       }
       if (notify) await createNotification(userId, 'order_created', 'Pedido registrado', `Tu pedido ${reference} quedó registrado y está pendiente de pago.`, orderId)
-      return { order: { id: orderId, reference, totalArs: total, discountArs: discount, giftCardArs: giftApplied, lineItems: orderItems.map((item) => ({ id: String(item.product.id), title: item.product.name, description: item.product.isGiftCard ? 'Tarjeta de regalo' : `Talla ${item.size}`, quantity: item.quantity, unit_price: item.unitPrice, currency_id: 'ARS' })), shippingCostArs: shippingDetails.costArs, status: 'pending_payment' } }
+      return { order: { id: orderId, reference, totalArs: total, discountArs: discount, giftCardArs: giftApplied, lineItems: orderItems.map((item) => ({ id: String(item.product.id), title: item.product.name, description: item.product.isGiftCard ? 'Tarjeta de regalo' : `Talla ${item.size} · Color ${item.color}`, quantity: item.quantity, unit_price: item.unitPrice, currency_id: 'ARS' })), shippingCostArs: shippingDetails.costArs, status: 'pending_payment' } }
     } catch (error) {
       if (!['coupon-exhausted', 'giftcard-exhausted'].includes(error.message)) console.error('Could not create order:', error)
       throw new Error(error.message === 'coupon-exhausted' ? 'El cupón alcanzó su límite de usos.' : error.message === 'giftcard-exhausted' ? 'La tarjeta de regalo ya no tiene saldo suficiente.' : 'No se pudo registrar el pedido.')
@@ -1307,7 +1413,11 @@ const adjustOrderStock = async (orderId, direction) => {
     await database.prepare('UPDATE gift_cards SET balance_ars = 0 WHERE order_id = ?').run(orderId)
   }
   else await database.prepare('UPDATE gift_cards SET balance_ars = initial_ars WHERE order_id = ?').run(orderId)
-  const items = (await database.prepare('SELECT product_id, size, quantity FROM order_items WHERE order_id = ? ORDER BY product_id').all(orderId))
+  const items = (await database.prepare(`
+    SELECT oi.product_id, oi.size, oi.quantity, COALESCE(oic.color, '') AS color
+    FROM order_items oi LEFT JOIN order_item_colors oic ON oic.order_item_id = oi.id
+    WHERE oi.order_id = ? ORDER BY oi.product_id
+  `).all(orderId))
   for (const item of items) {
     if (!item.product_id) continue
     const product = await database.prepare('SELECT * FROM products WHERE id = ? FOR UPDATE').get(item.product_id)
@@ -1318,7 +1428,13 @@ const adjustOrderStock = async (orderId, direction) => {
     const stock = Number(product.stock ?? 0) + delta
     if (sizeStock < 0 || stock < 0) throw new OrderAdjustmentError('No hay stock suficiente para reactivar el pedido.')
     stockBySize[item.size] = sizeStock
-    await database.prepare('UPDATE products SET stock = ?, stock_by_size = ? WHERE id = ?').run(stock, JSON.stringify(stockBySize), item.product_id)
+    let colors = JSON.parse(product.colors_json || '[]')
+    try {
+      colors = adjustDetailedInventory(colors, item.color, item.size, delta)
+    } catch (error) {
+      throw new OrderAdjustmentError(error.message)
+    }
+    await database.prepare('UPDATE products SET stock = ?, stock_by_size = ?, colors_json = ? WHERE id = ?').run(stock, JSON.stringify(stockBySize), JSON.stringify(colors), item.product_id)
   }
 }
 
@@ -1370,8 +1486,9 @@ const parseCartItems = (value) => {
     const productId = Number(item?.productId)
     const quantity = Number(item?.quantity)
     const size = typeof item?.size === 'string' ? item.size.slice(0, 64) : ''
+    const color = typeof item?.color === 'string' ? item.color.slice(0, 100).trim() : ''
     if (!Number.isSafeInteger(productId) || productId < 1 || !Number.isInteger(quantity) || quantity < 1 || quantity > 20 || !size) throw new Error('La bolsa contiene un producto inválido.')
-    return { productId, size, quantity }
+    return { productId, size, color, quantity }
   })
 }
 
@@ -1508,6 +1625,7 @@ const markOrderPaidWithoutCharge = async (order, userId) => {
     await createNotification(userId, 'order_paid', 'Compra confirmada', `Tu pedido ${order.reference} fue confirmado.`, order.id)
   })
   order.status = 'paid'
+  void sendAdminOrderEmail(order.id).catch((error) => console.error('Could not send admin order email:', error))
   void sendOrderEmail(order.id, 'paid').catch((error) => console.error('Could not send order email:', error))
 }
 
@@ -1578,6 +1696,7 @@ app.post('/api/orders', resolveCheckoutUser, async (request, response) => {
     }
     result.order.transfer = transferDetails()
     void sendOrderEmail(result.order.id, 'created').catch((error) => console.error('Could not send order email:', error))
+    void sendAdminOrderEmail(result.order.id).catch((error) => console.error('Could not send admin order email:', error))
     response.status(201).json(result)
   } catch (error) {
     response.status(400).json({ error: error.message || 'No se pudo registrar el pedido.' })
@@ -2026,6 +2145,7 @@ app.post('/api/payments/create-preference', resolveCheckoutUser, async (request,
     await database.prepare('UPDATE orders SET payment_url = ? WHERE id = ?').run(paymentUrl, order.order.id)
     await createNotification(request.user.id, 'order_created', 'Pedido registrado', `Tu pedido ${order.order.reference} quedó registrado y está pendiente de pago.`, order.order.id)
     void sendOrderEmail(order.order.id, 'created').catch((error) => console.error('Could not send order email:', error))
+    void sendAdminOrderEmail(order.order.id).catch((error) => console.error('Could not send admin order email:', error))
     response.json({
       order: order.order,
       paymentUrl,

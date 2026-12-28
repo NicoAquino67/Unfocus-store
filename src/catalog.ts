@@ -5,6 +5,7 @@ export type ProductColor = {
   name: string
   hex: string
   imageIndexes: number[]
+  stockBySize?: Record<string, number>
 }
 
 export type Product = {
@@ -84,7 +85,14 @@ export const getDefaultSize = (product: Product) => product.isGiftCard ? '50000'
 export const getSalePrice = (product: Product) => product.salePrice ?? product.price
 export const hasDiscount = (product: Product) => !product.isGiftCard && getSalePrice(product) < product.price
 
-export const getStockForSize = (product: Product, size: string) => product.isGiftCard ? 999 : Number(product.stockBySize?.[size] ?? 0)
+export const getStockForSize = (product: Product, size: string, color?: string) => {
+  if (product.isGiftCard) return 999
+  const hasDetailedInventory = product.colors?.some((entry) => entry.stockBySize)
+  if (hasDetailedInventory && color) {
+    return Number(product.colors?.find((entry) => entry.name === color)?.stockBySize?.[size] ?? 0)
+  }
+  return Number(product.stockBySize?.[size] ?? 0)
+}
 
 export const formatPrice = (price: number, currency: DisplayCurrency = 'ARS', usdArsRate: number | null = null) => {
   const canConvert = currency === 'USD' && usdArsRate !== null && usdArsRate > 0

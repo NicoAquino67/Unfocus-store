@@ -45,8 +45,10 @@ type ProductDetailProps = {
   onBack: () => void
   onSelectRelated: (product: Product) => void
   onSizeChange: (size: string) => void
+  selectedColorName: string
+  onColorChange: (color: string) => void
   onViewChange: (view: number) => void
-  onAddToCart: () => void
+  onAddToCart: (color: string) => void
   onRequestLogin: () => void
   onOpenContact: () => void
 }
@@ -88,9 +90,8 @@ function ShippingCalculator({ priceArs, shipping, currency, usdArsRate }: { pric
   )
 }
 
-function ProductDetail({ product, relatedProducts, relatedTitle, selectedSize, selectedView, currentUser, shipping, currency, usdArsRate, onBack, onSelectRelated, onSizeChange, onViewChange, onAddToCart, onRequestLogin, onOpenContact }: ProductDetailProps) {
+function ProductDetail({ product, relatedProducts, relatedTitle, selectedSize, selectedView, selectedColorName, currentUser, shipping, currency, usdArsRate, onBack, onSelectRelated, onSizeChange, onColorChange, onViewChange, onAddToCart, onRequestLogin, onOpenContact }: ProductDetailProps) {
   const [isGalleryHovering, setIsGalleryHovering] = useState(false)
-  const [selectedColorIndex, setSelectedColorIndex] = useState(0)
   const [reviewResult, setReviewResult] = useState<{ slug: string; reviews: ProductReview[] } | null>(null)
   const [reviewRating, setReviewRating] = useState(5)
   const [reviewComment, setReviewComment] = useState('')
@@ -102,6 +103,7 @@ function ProductDetail({ product, relatedProducts, relatedTitle, selectedSize, s
 
   const baseViews = product.gallery && product.gallery.length > 0 ? [...product.gallery] : [{ src: getProductImage(product), alt: product.alt, label: 'Vista principal' }]
   const availableColors = product.colors?.filter((color) => color.imageIndexes.some((index) => index >= 0 && index < baseViews.length)) ?? []
+  const selectedColorIndex = Math.max(0, availableColors.findIndex((color) => color.name === selectedColorName))
   const selectedColor = availableColors[selectedColorIndex] ?? availableColors[0]
   const colorViews = selectedColor?.imageIndexes.map((index) => baseViews[index]).filter((view) => view !== undefined) ?? []
   const views = [...(colorViews.length ? colorViews : baseViews)]
@@ -226,7 +228,7 @@ function ProductDetail({ product, relatedProducts, relatedTitle, selectedSize, s
                     className={index === selectedColorIndex ? 'is-active' : ''}
                     key={`${color.name}-${color.hex}`}
                     type="button"
-                    onClick={() => { setSelectedColorIndex(index); onViewChange(0) }}
+                    onClick={() => { onColorChange(color.name); onViewChange(0) }}
                     aria-label={`Ver color ${color.name}`}
                     aria-pressed={index === selectedColorIndex}
                     title={color.name}
@@ -261,9 +263,9 @@ function ProductDetail({ product, relatedProducts, relatedTitle, selectedSize, s
             </details></div>
             <div className="product-detail__size-options" role="group" aria-labelledby="product-size-label">
               {sizes.map((size) => {
-                const outOfStock = getStockForSize(product, size) <= 0
+                const outOfStock = getStockForSize(product, size, selectedColor?.name) <= 0
                 return (
-                  <button className={selectedSize === size ? 'is-active' : ''} key={size} type="button" onClick={() => onSizeChange(size)} disabled={outOfStock} aria-pressed={selectedSize === size}>
+                  <button className={selectedSize === size ? 'is-active' : ''} key={size} type="button" onClick={() => onSizeChange(size)} disabled={getStockForSize(product, size, selectedColor?.name) <= 0} aria-pressed={selectedSize === size}>
                     <span><strong>{size}</strong> <small>{argentineSizeEquivalents[size]}</small></span>
                     {outOfStock && <small className="product-detail__size-stock">Sin stock</small>}
                   </button>
@@ -273,7 +275,7 @@ function ProductDetail({ product, relatedProducts, relatedTitle, selectedSize, s
             <p className="product-detail__size-note">La equivalencia puede variar según el calce de la prenda.</p>
           </div>
           )}
-          {!product.isGiftCard && getStockForSize(product, selectedSize) <= 0 && (
+          {!product.isGiftCard && getStockForSize(product, selectedSize, selectedColor?.name) <= 0 && (
             <form className="restock-alert" onSubmit={requestRestockNotification}>
               <h2>¿Te avisamos cuando vuelva?</h2>
               <p>Te enviaremos un correo cuando el talle {selectedSize} esté disponible.</p>
@@ -283,7 +285,7 @@ function ProductDetail({ product, relatedProducts, relatedTitle, selectedSize, s
             </form>
           )}
           {!product.isGiftCard && <ShippingCalculator priceArs={getSalePrice(product)} shipping={shipping} currency={currency} usdArsRate={usdArsRate} />}
-          <button className="button button--coral product-detail__add" type="button" onClick={onAddToCart} disabled={getStockForSize(product, selectedSize) <= 0 || (product.isGiftCard === true && !isValidGiftCardAmount(selectedSize))}>Añadir a la bolsa <ShoppingBag size={17} aria-hidden="true" /></button>
+          <button className="button button--coral product-detail__add" type="button" onClick={() => onAddToCart(selectedColor?.name ?? '')} disabled={getStockForSize(product, selectedSize, selectedColor?.name) <= 0 || (product.isGiftCard === true && !isValidGiftCardAmount(selectedSize))}>Añadir a la bolsa <ShoppingBag size={17} aria-hidden="true" /></button>
           <p className="product-detail__note">¿Necesitas ayuda para elegir? <button type="button" onClick={onOpenContact}>Escríbenos</button></p>
         </div>
       </div>
@@ -534,6 +536,14 @@ const readLegalPage = (): LegalPageKey | null => {
 const recentlyViewedKey = 'unfocus-recently-viewed'
 const cartStorageKey = 'unfocus-cart'
 const cartSessionStorageKey = 'unfocus-cart-session'
+const parseCartKey = (key: string) => {
+  const [productId, size = '', encodedColor = ''] = key.split(':')
+  const color = (() => {
+    try { return encodedColor ? decodeURIComponent(encodedColor) : '' } catch { return '' }
+  })()
+  return { productId: Number(productId), size, color }
+}
+const createCartKey = (productId: number, size: string, color: string) => `${productId}:${size}:${encodeURIComponent(color)}`
 const readStoredCart = (): Record<string, number> => {
   try {
     const stored: unknown = JSON.parse(window.localStorage.getItem(cartStorageKey) ?? '{}')
@@ -611,6 +621,7 @@ function App() {
   const [pagination, setPagination] = useState({ key: '', count: productsPerPage })
   const [sortOrder, setSortOrder] = useState('featured')
   const [selectedSizes, setSelectedSizes] = useState<Record<number, string>>({})
+  const [selectedColors, setSelectedColors] = useState<Record<number, string>>({})
   const [selectedProductViews, setSelectedProductViews] = useState<Record<number, number>>({})
   const [selectedProductSlug, setSelectedProductSlug] = useState(() => new URLSearchParams(window.location.search).get('producto'))
   const [cart, setCart] = useState<Record<string, number>>(readStoredCart)
@@ -704,8 +715,8 @@ function App() {
     window.localStorage.setItem(cartStorageKey, JSON.stringify(cart))
     if (authLoading) return
     const items = Object.entries(cart).map(([key, quantity]) => {
-      const [productId, size] = key.split(':')
-      return { productId: Number(productId), size, quantity }
+      const { productId, size, color } = parseCartKey(key)
+      return { productId, size, color, quantity }
     })
     const timer = window.setTimeout(() => {
       const storedToken = window.localStorage.getItem(cartSessionStorageKey) ?? undefined
@@ -722,10 +733,10 @@ function App() {
     const recoveryToken = url.searchParams.get('recuperar')
     if (!recoveryToken) return
     let isCurrent = true
-    apiRequest<{ items: { productId: number; size: string; quantity: number }[] }>(`/api/cart-sessions/${encodeURIComponent(recoveryToken)}`)
+    apiRequest<{ items: { productId: number; size: string; color?: string; quantity: number }[] }>(`/api/cart-sessions/${encodeURIComponent(recoveryToken)}`)
       .then(({ items }) => {
         if (!isCurrent) return
-        setCart(Object.fromEntries(items.map((item) => [`${item.productId}:${item.size}`, item.quantity])))
+        setCart(Object.fromEntries(items.map((item) => [createCartKey(item.productId, item.size, item.color ?? ''), item.quantity])))
         window.localStorage.setItem(cartSessionStorageKey, recoveryToken)
         setIsCartOpen(true)
         setNotice('Recuperamos tu bolsa. Revisa cantidades y disponibilidad antes de comprar.')
@@ -903,9 +914,10 @@ function App() {
   const activeFilterCount = Number(cutFilter !== 'Todas') + Number(audienceFilter !== 'Todos') + Number(genderFilter !== 'Todos')
 
   const cartItems = Object.entries(cart).flatMap(([cartKey, quantity]) => {
-    const [productId, size] = cartKey.split(':')
-    const product = products.find((item) => item.id === Number(productId))
-    return product ? [{ ...product, price: product.isGiftCard ? Number(size) : getSalePrice(product), size, quantity, cartKey }] : []
+    const { productId, size, color: storedColor } = parseCartKey(cartKey)
+    const product = products.find((item) => item.id === productId)
+    const color = storedColor || (!product?.isGiftCard ? product?.colors?.[0]?.name ?? '' : '')
+    return product ? [{ ...product, price: product.isGiftCard ? Number(size) : getSalePrice(product), size, color, quantity, cartKey }] : []
   })
   const cartCount = cartItems.reduce((sum, item) => sum + item.quantity, 0)
   const cartTotal = cartItems.reduce((sum, item) => sum + item.price * item.quantity, 0)
@@ -920,19 +932,20 @@ function App() {
     ? recentProducts
     : products.filter((item) => item.id !== activeProduct?.id).sort((first, second) => ((first.id * recommendationSeed * 9301) % 1) - ((second.id * recommendationSeed * 9301) % 1)).slice(0, 4)
 
-  const addToCart = (product: Product) => {
+  const addToCart = (product: Product, requestedColor?: string) => {
     const size = selectedSizes[product.id] ?? getDefaultSize(product)
+    const color = product.isGiftCard ? '' : (requestedColor || selectedColors[product.id] || product.colors?.[0]?.name || '')
     if (product.isGiftCard && !isValidGiftCardAmount(size)) {
       showNotice('Elige un monto válido para la tarjeta de regalo.')
       return
     }
-    if (getStockForSize(product, size) <= 0) {
-      showNotice(`La talla ${size} de ${product.name} no tiene stock disponible.`)
+    if (getStockForSize(product, size, color) <= 0) {
+      showNotice(`La talla ${size}${color ? ` en ${color}` : ''} de ${product.name} no tiene stock disponible.`)
       return
     }
-    const cartKey = `${product.id}:${size}`
+    const cartKey = createCartKey(product.id, size, color)
     setCart((current) => ({ ...current, [cartKey]: (current[cartKey] ?? 0) + 1 }))
-    showNotice(`${product.name}, talla ${size}, añadido a tu bolsa`)
+    showNotice(`${product.name}, talla ${size}${color ? `, color ${color}` : ''}, añadido a tu bolsa`)
   }
 
   const changeQuantity = (cartKey: string, change: number) => {
@@ -1225,7 +1238,7 @@ function App() {
       if (paymentMethod === 'transfer') {
         const transferResult = await apiRequest<{ order: { reference: string } }>('/api/orders', {
           method: 'POST',
-          body: JSON.stringify({ items: cartItems.map((item) => ({ productId: item.id, size: item.size, quantity: item.quantity })), shipping, expectedShippingCostArs, acceptTerms, paymentMethod, guest, couponCode, giftCardCode }),
+          body: JSON.stringify({ items: cartItems.map((item) => ({ productId: item.id, size: item.size, color: item.color, quantity: item.quantity })), shipping, expectedShippingCostArs, acceptTerms, paymentMethod, guest, couponCode, giftCardCode }),
         })
         setCart({})
         setIsCartOpen(false)
@@ -1236,7 +1249,7 @@ function App() {
       }
       const result = await apiRequest<{ order: { reference: string }; paymentUrl: string | null }>('/api/payments/create-preference', {
         method: 'POST',
-        body: JSON.stringify({ items: cartItems.map((item) => ({ productId: item.id, size: item.size, quantity: item.quantity })), shipping, expectedShippingCostArs, acceptTerms, guest, couponCode, giftCardCode }),
+        body: JSON.stringify({ items: cartItems.map((item) => ({ productId: item.id, size: item.size, color: item.color, quantity: item.quantity })), shipping, expectedShippingCostArs, acceptTerms, guest, couponCode, giftCardCode }),
       })
       setCart({})
       setIsCartOpen(false)
@@ -1374,6 +1387,7 @@ function App() {
             relatedProducts={relatedProducts}
             relatedTitle={hasRecentlyViewed ? 'Vistos recientemente' : 'También puede interesarte'}
             selectedSize={selectedSizes[activeProduct.id] ?? getDefaultSize(activeProduct)}
+            selectedColorName={selectedColors[activeProduct.id] ?? activeProduct.colors?.[0]?.name ?? ''}
             selectedView={selectedProductViews[activeProduct.id] ?? 0}
             currentUser={currentUser}
             shipping={storeConfig?.shipping ?? null}
@@ -1382,8 +1396,9 @@ function App() {
             onBack={() => navigateToProduct(null)}
             onSelectRelated={navigateToProduct}
             onSizeChange={(size) => setSelectedSizes((current) => ({ ...current, [activeProduct.id]: size }))}
+            onColorChange={(color) => setSelectedColors((current) => ({ ...current, [activeProduct.id]: color }))}
             onViewChange={(view) => setSelectedProductViews((current) => ({ ...current, [activeProduct.id]: view }))}
-            onAddToCart={() => addToCart(activeProduct)}
+            onAddToCart={(color) => addToCart(activeProduct, color)}
             onRequestLogin={navigateToAccount}
             onOpenContact={navigateToContact}
           />
@@ -1526,7 +1541,7 @@ function App() {
           <aside className="cart-drawer" ref={cartDrawerRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="cart-title">
             <div className="cart-header"><div><p className="eyebrow">Tu selección</p><h2 id="cart-title">La bolsa <span>({cartCount})</span></h2></div><button className="icon-button" type="button" onClick={() => { setIsCartOpen(false); setCheckoutStep('bag') }} aria-label="Cerrar bolsa"><X size={21} /></button></div>
             {cartItems.length > 0 && checkoutStep === 'delivery' ? (
-              <Suspense fallback={<p role="status">Cargando el formulario de envío…</p>}><CheckoutForm user={currentUser} subtotal={cartTotal} items={cartItems.map((item) => ({ productId: item.id, size: item.size, quantity: item.quantity }))} shipping={storeConfig?.shipping ?? null} transfer={storeConfig?.transfer ?? null} currency={displayCurrency} usdArsRate={usdArsRate} isSubmitting={isCheckingOut} onBack={() => setCheckoutStep('bag')} onOpenTerms={() => navigateToLegal('terminos')} digitalOnly={cartItems.every((item) => item.isGiftCard)} onRequestLogin={() => { setIsCartOpen(false); setCheckoutStep('bag'); navigateToAccount() }} onSubmit={(payload) => { void handleCheckout(payload) }} /></Suspense>
+              <Suspense fallback={<p role="status">Cargando el formulario de envío…</p>}><CheckoutForm user={currentUser} subtotal={cartTotal} items={cartItems.map((item) => ({ productId: item.id, size: item.size, color: item.color, quantity: item.quantity }))} shipping={storeConfig?.shipping ?? null} transfer={storeConfig?.transfer ?? null} currency={displayCurrency} usdArsRate={usdArsRate} isSubmitting={isCheckingOut} onBack={() => setCheckoutStep('bag')} onOpenTerms={() => navigateToLegal('terminos')} digitalOnly={cartItems.every((item) => item.isGiftCard)} onRequestLogin={() => { setIsCartOpen(false); setCheckoutStep('bag'); navigateToAccount() }} onSubmit={(payload) => { void handleCheckout(payload) }} /></Suspense>
             ) : cartItems.length === 0 ? (
               <div className="cart-empty"><div className="cart-empty__icon"><ShoppingBag size={26} strokeWidth={1.5} /></div><h3>Tu bolsa está vacía.</h3><p>Elige solo lo que se sienta bien para ti.</p><button className="button button--dark" type="button" onClick={() => setIsCartOpen(false)}>Seguir mirando <ArrowRight size={16} /></button></div>
             ) : (
@@ -1534,7 +1549,7 @@ function App() {
                 <div className="cart-items">{cartItems.map((item) => (
                   <article className="cart-item" key={item.cartKey}>
                     <img src={getProductImage(item)} alt={item.gallery?.[0]?.alt ?? item.alt} width="90" height="120" />
-                    <div className="cart-item__body"><p className="product-card__category">{item.isGiftCard ? 'Tarjeta de regalo' : `${item.category} · Talla ${item.size}`}</p><h3>{item.name}</h3><strong>{formatPrice(item.price, displayCurrency, usdArsRate)}</strong><div className="quantity-stepper" aria-label={`Cantidad de ${item.name}, talla ${item.size}`}><button type="button" onClick={() => changeQuantity(item.cartKey, -1)} aria-label={`Quitar una unidad de ${item.name}, talla ${item.size}`}><Minus size={13} /></button><span>{item.quantity}</span><button type="button" onClick={() => changeQuantity(item.cartKey, 1)} aria-label={`Añadir una unidad de ${item.name}, talla ${item.size}`}><Plus size={13} /></button></div></div>
+                    <div className="cart-item__body"><p className="product-card__category">{item.isGiftCard ? 'Tarjeta de regalo' : `${item.category} · Talla ${item.size}${item.color ? ` · ${item.color}` : ''}`}</p><h3>{item.name}</h3><strong>{formatPrice(item.price, displayCurrency, usdArsRate)}</strong><div className="quantity-stepper" aria-label={`Cantidad de ${item.name}, talla ${item.size}${item.color ? `, color ${item.color}` : ''}`}><button type="button" onClick={() => changeQuantity(item.cartKey, -1)} aria-label={`Quitar una unidad de ${item.name}, talla ${item.size}`}><Minus size={13} /></button><span>{item.quantity}</span><button type="button" onClick={() => changeQuantity(item.cartKey, 1)} aria-label={`Añadir una unidad de ${item.name}, talla ${item.size}`}><Plus size={13} /></button></div></div>
                     <button className="cart-item__remove" type="button" onClick={() => changeQuantity(item.cartKey, -item.quantity)} aria-label={`Eliminar ${item.name}, talla ${item.size}`}><X size={16} /></button>
                   </article>
                 ))}</div>
