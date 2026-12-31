@@ -14,7 +14,7 @@ import { paymentAttemptUpsertSql } from './paymentAttemptSql.mjs'
 import { createRegretRequestHandler } from './regretRequest.mjs'
 import { readDataFiscalConfig } from './dataFiscal.mjs'
 import { buildLlmsTxt, buildMarkdownPage, buildMcpServerCard, buildHomepageJsonLd, buildRobotsTxt, buildSitemapXml, injectAgentContent, injectImagePreload, injectProductMeta, injectSiteMeta, renderAgentContent } from './seo.mjs'
-import { createPasswordResetAttemptLimiter, createPasswordResetCode, hashPasswordResetCode, isValidPasswordResetToken } from './passwordReset.mjs'
+import { createPasswordResetAttemptLimiter, createPasswordResetCode, hashPasswordResetCode, isValidPasswordResetToken, readPasswordResetHmacSecret } from './passwordReset.mjs'
 import { createEmailMessage, productEmailItem } from './emailPreviews.mjs'
 import { adjustDetailedInventory, hasDetailedInventory, normalizeStockBySize, stockForColorAndSize, totalDetailedStock, unspecifiedInventoryColor } from './inventory.mjs'
 
@@ -23,11 +23,7 @@ const projectDirectory = path.resolve(serverDirectory, '..')
 const port = Number(process.env.PORT || 3001)
 const isProduction = process.env.NODE_ENV === 'production'
 const secureCookies = process.env.COOKIE_SECURE === 'true' || (isProduction && process.env.COOKIE_SECURE !== 'false')
-const configuredPasswordResetHmacSecret = process.env.PASSWORD_RESET_HMAC_SECRET?.trim()
-if (isProduction && (!configuredPasswordResetHmacSecret || Buffer.byteLength(configuredPasswordResetHmacSecret) < 32)) {
-  throw new Error('PASSWORD_RESET_HMAC_SECRET es obligatorio en producción y debe tener al menos 32 bytes.')
-}
-const passwordResetHmacSecret = configuredPasswordResetHmacSecret || randomBytes(32).toString('hex')
+const passwordResetHmacSecret = readPasswordResetHmacSecret()
 const mercadoPagoAccessToken = process.env.MP_ACCESS_TOKEN?.trim()
 const mercadoPagoClient = mercadoPagoAccessToken ? new MercadoPagoConfig({ accessToken: mercadoPagoAccessToken }) : null
 const mercadoPagoEnvironment = process.env.MP_ENVIRONMENT?.trim().toLowerCase() || (isProduction ? 'production' : 'unconfigured')

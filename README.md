@@ -91,7 +91,19 @@ ARS es la moneda base de catálogo, administración y pedidos. Si `USD_ARS_RATE`
 - Respaldos: usar el mecanismo del proveedor para MySQL/MariaDB y las imágenes persistentes, y probar la restauración en un entorno aislado. `scripts/backup-production.ps1` solo copia SQLite y archivos; no respalda MySQL.
 - Imágenes subidas desde el panel: los archivos se guardan en `uploads/` (o en `UPLOAD_DIR`) y MySQL guarda sus rutas; no se almacenan dentro de la base de datos. En producción, los paths relativos de `UPLOAD_DIR` se guardan bajo `$HOME/unfocus-data/`. Las imágenes de `ident/` son solo de prueba/desarrollo y no se sirven en producción; cargar las fotos reales desde el panel admin después del despliegue.
 - `.env`, la base de datos y las imágenes subidas están excluidos de Git.
-- Para producción, configura `NODE_ENV=production`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, almacenamiento persistente y HTTPS; ejecuta `npm run build` y luego `npm start`.
+- Para producción, configura `NODE_ENV=production`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `PASSWORD_RESET_HMAC_SECRET`, almacenamiento persistente y HTTPS; ejecuta `npm run build` y luego `npm start`.
+
+### Secreto de recuperación de contraseña
+
+`PASSWORD_RESET_HMAC_SECRET` es obligatorio en producción y debe contener al menos 32 bytes. Genera el valor localmente, sin reutilizar contraseñas ni secretos de otros servicios:
+
+```bash
+node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
+```
+
+Antes del despliegue, pega el valor generado en la variable `PASSWORD_RESET_HMAC_SECRET` del panel de entorno de la Node.js Web App en Hostinger. No lo guardes en `.env.example` ni en otro archivo del repositorio, no lo incluyas en logs y no lo publiques.
+
+El secreto debe conservarse estable entre reinicios y despliegues. Cambiarlo puede invalidar solicitudes de recuperación pendientes, así que cualquier rotación debe planificarse sabiendo que los enlaces o códigos emitidos antes del cambio dejarán de funcionar.
 
 ## Mercado Pago
 
@@ -113,7 +125,7 @@ Cuando `MP_ACCESS_TOKEN` existe, el checkout crea una preferencia de pago (con e
 
 1. Crear el subdominio (ej. `dev.unfocus.shop`) y una Node.js Web App conectada al repositorio de GitHub; elegir Node 22 o superior.
 2. Build command: `npm install && npm run build`. Start command: `npm start`.
-3. Variables en el panel: `NODE_ENV=production`, `PUBLIC_BASE_URL=https://dev.unfocus.shop`, `MP_WEBHOOK_SECRET`, `MP_ACCESS_TOKEN` (credenciales de prueba), `ADMIN_EMAIL`, `ADMIN_PASSWORD`, SMTP y datos de la tienda. En producción, el webhook se construye a partir de `PUBLIC_BASE_URL`.
+3. Variables en el panel: `NODE_ENV=production`, `PUBLIC_BASE_URL=https://dev.unfocus.shop`, `PASSWORD_RESET_HMAC_SECRET`, `MP_WEBHOOK_SECRET`, `MP_ACCESS_TOKEN` (credenciales de prueba), `ADMIN_EMAIL`, `ADMIN_PASSWORD`, SMTP y datos de la tienda. En producción, el webhook se construye a partir de `PUBLIC_BASE_URL`.
 4. Configurar `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER` y `DB_PASSWORD` con la base MySQL de Hostinger y preparar el esquema. Las imágenes se guardan fuera del despliegue bajo `$HOME/unfocus-data/uploads/`, o en el path persistente indicado por `UPLOAD_DIR`.
 
 ### Descubrimiento por agentes
