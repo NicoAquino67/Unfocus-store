@@ -6,7 +6,34 @@ import {
   createPasswordResetCode,
   hashPasswordResetCode,
   isValidPasswordResetToken,
+  readPasswordResetHmacSecret,
 } from './passwordReset.mjs'
+
+test('producción rechaza un secreto de recuperación ausente o demasiado corto', () => {
+  assert.throws(
+    () => readPasswordResetHmacSecret({ NODE_ENV: 'production' }),
+    /PASSWORD_RESET_HMAC_SECRET/,
+  )
+  assert.throws(
+    () => readPasswordResetHmacSecret({
+      NODE_ENV: 'production',
+      PASSWORD_RESET_HMAC_SECRET: 'x'.repeat(31),
+    }),
+    /al menos 32 bytes/,
+  )
+})
+
+test('producción acepta un secreto de recuperación válido', () => {
+  const secret = 'x'.repeat(32)
+
+  assert.equal(
+    readPasswordResetHmacSecret({
+      NODE_ENV: 'production',
+      PASSWORD_RESET_HMAC_SECRET: secret,
+    }),
+    secret,
+  )
+})
 
 test('genera y valida códigos de recuperación de seis dígitos', () => {
   const secret = randomBytes(32).toString('hex')
