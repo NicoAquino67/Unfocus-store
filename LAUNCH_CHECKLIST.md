@@ -21,6 +21,7 @@ Ramas: `dev` es la de desarrollo y `main` es la que se despliega en Hostinger.
 - [ ] `NODE_ENV=production`
 - [ ] `PUBLIC_BASE_URL` con el dominio final.
 - [ ] `ADMIN_EMAIL` y `ADMIN_PASSWORD` (contraseña fuerte).
+- [ ] `PASSWORD_RESET_HMAC_SECRET` con al menos 32 bytes. Generarlo localmente con `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"` y configurarlo en el panel de entorno de la Node.js Web App en Hostinger antes del despliegue. Es obligatorio en producción, debe conservarse estable entre reinicios y despliegues y nunca debe publicarse, registrarse en logs ni subirse al repositorio. Cambiarlo puede invalidar solicitudes de recuperación pendientes.
 - [ ] `MP_ACCESS_TOKEN` (primero de prueba, luego real).
 - [ ] `MP_ENVIRONMENT`.
 - [ ] En producción, comprobar que `PUBLIC_BASE_URL` sea el dominio público: el servidor construye desde allí `/api/payments/webhook`; `MP_WEBHOOK_URL` se usa fuera de producción.
@@ -133,6 +134,7 @@ Después del despliegue, comprobar que el distintivo oficial se vea en el pie, q
 ### Controles técnicos y operación
 
 - [ ] Probar con dos cuentas que solo sus titulares puedan ver pedidos, direcciones y comprobantes, y que las rutas administrativas rechacen usuarios no autorizados.
+- [ ] Verificar en el panel de entorno de Hostinger que `PASSWORD_RESET_HMAC_SECRET` esté configurado antes de desplegar y que el mismo valor persista en reinicios y redespliegues, sin exponerlo en los logs.
 - [ ] Probar que el servidor recalcula precios, descuentos, envío y stock, que no acepta importes modificados por el navegador y que las notificaciones de pagos repetidas no duplican efectos.
 - [ ] Comprobar HTTPS y cookies `HttpOnly`, `Secure` y `SameSite` en producción, y que `.env`, respaldos y datos privados no se sirvan por HTTP.
 - [ ] Revisar el límite de solicitudes en el entorno real y la validación de imágenes: el código limita formatos declarados y tamaño, pero no verifica la firma binaria del archivo.

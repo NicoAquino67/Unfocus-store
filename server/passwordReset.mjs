@@ -1,4 +1,4 @@
-import { createHash, createHmac, randomInt, timingSafeEqual } from 'node:crypto'
+import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto'
 
 const passwordResetCodePattern = /^\d{6}$/
 const legacyPasswordResetTokenPattern = /^[a-f0-9]{64}$/i
@@ -6,6 +6,14 @@ const passwordResetAttemptWindowMs = 10 * 60 * 1000
 const maximumPasswordResetAttempts = 3
 
 export const createPasswordResetCode = () => String(randomInt(0, 1_000_000)).padStart(6, '0')
+
+export const readPasswordResetHmacSecret = (env = process.env) => {
+  const configuredSecret = env.PASSWORD_RESET_HMAC_SECRET?.trim()
+  if (env.NODE_ENV === 'production' && (!configuredSecret || Buffer.byteLength(configuredSecret) < 32)) {
+    throw new Error('PASSWORD_RESET_HMAC_SECRET es obligatorio en producción y debe tener al menos 32 bytes.')
+  }
+  return configuredSecret || randomBytes(32).toString('hex')
+}
 
 export const hashPasswordResetCode = (code, secret) => createHmac('sha256', secret).update(code).digest('hex')
 
